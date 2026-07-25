@@ -1,0 +1,43 @@
+# 测什么：验证日志观测 API 的概览统计、分页列表和 stage 过滤都能稳定返回，覆盖日志总量、近期错误数、来源分布和列表分页字段。
+# 怎么断言：每个 API 请求都先断言 HTTP 状态码，再用 all_keywords 做包含式核验：概览必须包含 total/recent_error_count/by_source，列表必须包含 records/limit/offset，router 过滤结果必须包含 records/total。
+case_id: "OBS-001"
+title: "日志概览和列表"
+module: "api_contract"
+enabled: true
+description: "验证 logs summary 和 logs list 的分页、过滤和核心统计字段。"
+steps:
+  -
+    name: "logs summary"
+    action: "api_request"  # 动作：请求日志概览接口，查看系统日志总量、近期错误数和来源分布统计。
+    method: "GET"
+    path: "/api/v1/logs/summary"
+    expected_status: 200  # 核验：接口必须返回 HTTP 200，说明日志概览服务可访问。
+    all_keywords:
+      - "total"  # 核验：响应体必须包含日志总数 total。
+      - "recent_error_count"  # 核验：响应体必须包含近期错误计数字段 recent_error_count。
+      - "by_source"  # 核验：响应体必须包含按来源聚合的 by_source。
+  -
+    name: "logs list"
+    action: "api_request"  # 动作：请求第一页日志列表，限制返回 5 条，用来验证分页参数生效。
+    method: "GET"
+    path: "/api/v1/logs?limit=5&offset=0"
+    expected_status: 200  # 核验：分页查询必须返回 HTTP 200。
+    all_keywords:
+      - "records"  # 核验：响应体必须包含日志记录数组 records。
+      - "limit"  # 核验：响应体必须回显或包含分页大小 limit。
+      - "offset"  # 核验：响应体必须回显或包含分页偏移 offset。
+  -
+    name: "logs filter"
+    action: "api_request"  # 动作：带 stage=router 请求日志列表，验证按 router 阶段过滤的查询链路。
+    method: "GET"
+    path: "/api/v1/logs?limit=5&offset=0&stage=router"
+    expected_status: 200  # 核验：带过滤条件的日志查询必须返回 HTTP 200。
+    all_keywords:
+      - "records"  # 核验：过滤结果中仍必须包含 records 列表字段。
+      - "total"  # 核验：过滤结果中必须包含 total，用于判断过滤后的总量。
+metadata:
+  source_doc: "../测试方案.md"
+  source_case: "OBS-001"
+  coverage: "automated"
+  prefix: "OBS"
+  section: "D1. 日志、引用与历史深链"

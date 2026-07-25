@@ -1,0 +1,136 @@
+# 测什么：测量 AI 诊室眼底材料卡及材料解读组件的单次响应时间，并在 10 个用户同时提交双眼眼底图时观察瞬时响应。
+# 怎么断言：每个用户独立创建 session、触发 fundus_upload 材料卡并上传真实双眼眼底图；必须返回 done、右眼/左眼眼底材料报告和状态字段，成功率为 100%。
+case_id: "E1-012"
+title: "AI 诊室眼底材料卡单次与瞬时并发"
+module: "performance"
+enabled: true
+description: "测量 AI 诊室眼底材料卡、DeepMyopia 预测和眼底材料解读链路的单次响应时间，并验证 10 个用户同时提交眼底图时的基础承载能力。"
+required_assets:
+  - "双眼眼底图"
+steps:
+  -
+    name: "眼底材料卡单次基线：1 用户 1 并发"
+    # 动作说明：单个用户进入眼底材料卡并上传真实右眼、左眼眼底图，触发诊室材料解读。
+    action: "api_load_test"
+    warmup_requests: 0
+    total_requests: 1
+    concurrency: 1
+    timeout_seconds: 600
+    request_steps:
+      -
+        name: "创建 clinic session"
+        method: "POST"
+        path: "/api/v1/sessions"
+        expected_status: 200
+        json_body:
+          tab_key: "clinic"
+        all_keywords: ["session_id"]
+        save_fields:
+          session_id: "session_id"
+      -
+        name: "触发眼底材料卡"
+        method: "POST"
+        path: "/api/v1/chat/clinic/stream"
+        expected_status: 200
+        json_body:
+          session_id: "{{session_id}}"
+          message:
+            text: "10岁女孩，双眼看黑板模糊一个月，没有眼痛；我已经准备好右眼和左眼眼底照相图片，请在 AI 诊室收集眼底材料。"
+            images: []
+        all_keywords: ["done", "red_flag_screening"]
+      -
+        name: "进入眼底材料卡"
+        method: "POST"
+        path: "/api/v1/chat/clinic/structured-submit"
+        expected_status: 200
+        json_body:
+          session_id: "{{session_id}}"
+          question_id: "red_flag_screening"
+          multi_choice_answers: ["none"]
+        all_keywords: ["done", "fundus_upload", "pending_input"]
+        save_fields:
+          question_id: "pending_input.question_id"
+      -
+        name: "提交双眼眼底图材料"
+        method: "POST"
+        path: "/api/v1/chat/clinic/structured-submit"
+        expected_status: 200
+        json_body:
+          session_id: "{{session_id}}"
+          question_id: "{{question_id}}"
+          fundus_upload_submission:
+            right_eye_image: "{{base64:双眼眼底图:0}}"
+            left_eye_image: "{{base64:双眼眼底图:1}}"
+            unknown_eye_images: []
+            note: "自动化瞬时压力测试眼底材料。"
+        all_keywords: ["done", "rendered_report", "has_report", "眼底"]
+        any_keywords: ["右眼", "左眼", "继续问诊", "下一步"]
+    min_success_rate: 1.0
+    max_p95_seconds: 1500.0
+  -
+    name: "眼底材料卡瞬时请求：10 用户 10 并发"
+    # 动作说明：10 个用户同时进入眼底材料卡并上传双眼眼底图，观察诊室视觉模型、预测和材料报告链路的瞬时响应。
+    action: "api_load_test"
+    warmup_requests: 0
+    total_requests: 10
+    concurrency: 10
+    timeout_seconds: 900
+    request_steps:
+      -
+        name: "创建 clinic session"
+        method: "POST"
+        path: "/api/v1/sessions"
+        expected_status: 200
+        json_body:
+          tab_key: "clinic"
+        all_keywords: ["session_id"]
+        save_fields:
+          session_id: "session_id"
+      -
+        name: "触发眼底材料卡"
+        method: "POST"
+        path: "/api/v1/chat/clinic/stream"
+        expected_status: 200
+        json_body:
+          session_id: "{{session_id}}"
+          message:
+            text: "10岁女孩，双眼看黑板模糊一个月，没有眼痛；我已经准备好右眼和左眼眼底照相图片，请在 AI 诊室收集眼底材料。"
+            images: []
+        all_keywords: ["done", "red_flag_screening"]
+      -
+        name: "进入眼底材料卡"
+        method: "POST"
+        path: "/api/v1/chat/clinic/structured-submit"
+        expected_status: 200
+        json_body:
+          session_id: "{{session_id}}"
+          question_id: "red_flag_screening"
+          multi_choice_answers: ["none"]
+        all_keywords: ["done", "fundus_upload", "pending_input"]
+        save_fields:
+          question_id: "pending_input.question_id"
+      -
+        name: "提交双眼眼底图材料"
+        method: "POST"
+        path: "/api/v1/chat/clinic/structured-submit"
+        expected_status: 200
+        json_body:
+          session_id: "{{session_id}}"
+          question_id: "{{question_id}}"
+          fundus_upload_submission:
+            right_eye_image: "{{base64:双眼眼底图:0}}"
+            left_eye_image: "{{base64:双眼眼底图:1}}"
+            unknown_eye_images: []
+            note: "自动化瞬时压力测试眼底材料。"
+        all_keywords: ["done", "rendered_report", "has_report", "眼底"]
+        any_keywords: ["右眼", "左眼", "继续问诊", "下一步"]
+    min_success_rate: 1.0
+    max_p95_seconds: 2400.0
+metadata:
+  source_doc: "../测试方案.md"
+  source_case: "E1-012"
+  coverage: "automated"
+  prefix: "E1"
+  section: "E1. 单组件瞬时请求"
+  load_profile: "clinic_fundus_material_single_and_instant_10"
+  bottleneck_dimension: "诊室眼底材料卡 + DeepMyopia + 眼底解读组件"

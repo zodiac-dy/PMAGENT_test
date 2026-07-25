@@ -1,0 +1,35 @@
+# 测什么：验证统一入口聊天输入的基础交互，包括空白文本不能发送、普通文本可以发送并得到用眼建议类回复。
+# 怎么断言：先用 expect_send_disabled 断言只输入空格时发送按钮禁用；再发送“请给一个用眼卫生建议。”；最后用 any_keywords 核验页面或助手回复包含用眼、休息、建议之一。
+# 非规范输入：NFE-001
+case_id: "FE-002"
+title: "聊天输入"
+module: "unified_entry"
+enabled: true
+description: "验证聊天输入框、发送按钮、空输入禁用和基本键入行为。"
+steps:
+  -
+    name: "空白文本不可发送"
+    action: "expect_send_disabled"  # 动作：在聊天框输入仅包含空格的内容，检查发送按钮是否保持禁用。
+    text: "   "  # 核验：该空白文本不应触发可发送状态。
+  -
+    name: "发送普通文本"
+    action: "send_message"  # 动作：向统一入口发送一条普通文本问题，请系统给出用眼卫生建议。
+    text: "请给一个用眼卫生建议。"
+  -
+    name: "检查普通输出"
+    action: "expect_visible"  # 动作：等待页面或助手回复出现与用眼建议相关的可见内容。
+    any_keywords:
+      - "用眼"  # 核验：回复包含“用眼”即可说明回答主题相关。
+      - "休息"  # 核验：回复包含“休息”即可说明给出了常见用眼卫生建议。
+      - "建议"  # 核验：回复包含“建议”即可说明系统产出了建议型回答。
+metadata:
+  source_doc: "../测试方案.md"
+  source_case: "FE-002"
+  coverage: "automated"
+  prefix: "FE"
+  section: "D2. 前端页面体验"
+  nonstandard_inputs:
+    -
+      input_id: "NFE-001"
+      input: "空输入、图片格式/大小不支持、题卡未选或互斥冲突。"
+      assertion: "页面展示禁用、错误提示或冲突提示；不会提交不可恢复状态。"

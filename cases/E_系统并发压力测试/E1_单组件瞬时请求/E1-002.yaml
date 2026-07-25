@@ -1,0 +1,72 @@
+# 测什么：测量 RAG 专业问答组件的单次请求时间，并在 10 个指南依据问题同一时刻到达时观察检索和问答链路的瞬时响应。
+# 怎么断言：先以 1 请求/1 并发建立单次基线，再以 10 请求/10 并发瞬时发送；所有响应必须为 HTTP 200，包含核心响应字段并命中 RAG 输出信号，成功率为 100%，报告 p95 和吞吐量。
+case_id: "E1-002"
+title: "RAG 专业问答单次与瞬时并发"
+module: "performance"
+enabled: true
+description: "测量专业问答 RAG/search 的单次响应时间，并验证 10 个 RAG 请求瞬时到达时的基础承载能力。"
+steps:
+  -
+    name: "RAG 单次基线：1 请求 1 并发"
+    # 动作说明：只发送 1 个需要指南依据的问题，记录题库/embedding/检索/专业问答链路的单次响应时间。
+    action: "api_load_test"
+    method: "POST"
+    path: "/api/v1/chat"
+    warmup_requests: 0
+    total_requests: 1
+    concurrency: 1
+    timeout_seconds: 180
+    json_body:
+      input:
+        -
+          role: "user"
+          content:
+            -
+              type: "input_text"
+              text: "请依据近视防控指南，说明儿童每天户外活动和近距离用眼的建议。"
+      stream: false
+      metadata:
+        source: "automation_load_case"
+        case_id: "E1-002"
+        load_profile: "component_single_request"
+    expected_status: 200
+    all_keywords: ["id", "conversation_id", "output", "metadata"]
+    any_keywords: ["指南", "建议", "户外", "近距离", "依据", "参考", "引用"]
+    min_success_rate: 1.0
+    max_p95_seconds: 240.0
+  -
+    name: "RAG 瞬时请求：10 请求 10 并发"
+    # 动作说明：10 个独立 RAG 问题同时到达，观察 embedding、检索服务和专业问答模型共同链路的瞬时响应。
+    action: "api_load_test"
+    method: "POST"
+    path: "/api/v1/chat"
+    warmup_requests: 0
+    total_requests: 10
+    concurrency: 10
+    timeout_seconds: 300
+    json_body:
+      input:
+        -
+          role: "user"
+          content:
+            -
+              type: "input_text"
+              text: "请依据近视防控指南，说明儿童每天户外活动和近距离用眼的建议。"
+      stream: false
+      metadata:
+        source: "automation_load_case"
+        case_id: "E1-002"
+        load_profile: "component_instant_10"
+    expected_status: 200
+    all_keywords: ["id", "conversation_id", "output", "metadata"]
+    any_keywords: ["指南", "建议", "户外", "近距离", "依据", "参考", "引用"]
+    min_success_rate: 1.0
+    max_p95_seconds: 360.0
+metadata:
+  source_doc: "../测试方案.md"
+  source_case: "E1-002"
+  coverage: "automated"
+  prefix: "E1"
+  section: "E1. 单组件瞬时请求"
+  load_profile: "rag_single_and_instant_10"
+  bottleneck_dimension: "题库/embedding + RAG 检索服务 + 专业问答主模型"

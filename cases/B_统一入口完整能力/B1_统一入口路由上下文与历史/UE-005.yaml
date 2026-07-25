@@ -1,0 +1,32 @@
+# 测什么：本 YAML 测试统一入口上传眼底图后的路由，确认系统进入眼底图解读路径并给出报告类输出。
+# 怎么断言：回复需要命中眼底/视盘/黄斑/报告任一关键词，用这些稳定报告信号判断眼底图被识别和处理。
+case_id: "UE-005"
+title: "眼底路由"
+module: "unified_entry"
+enabled: true
+description: "验证统一入口上传眼底图后进入眼底图解读路径并产出报告信号。"
+required_assets:
+  - "眼底图"
+steps:
+  -
+    name: "上传眼底图"
+    action: "send_message"  # 动作说明：发送眼底图解读请求，并上传测试集中的眼底图。
+    text: "这是一张眼底图，请帮我解读。"
+    images:
+      - "眼底图"
+    timeout_seconds: 120
+  -
+    name: "检查眼底报告"
+    action: "expect_visible"  # 断言方式：检查回复至少包含眼底/视盘/黄斑/报告任一关键词。
+    any_keywords:
+      - "眼底"
+      - "视盘"
+      - "黄斑"
+      - "报告"
+    timeout_seconds: 30
+metadata:
+  source_doc: "../测试方案.md"
+  source_case: "UE-005"
+  coverage: "automated"
+  prefix: "UE"
+  section: "B1. 统一入口路由、上下文与历史"

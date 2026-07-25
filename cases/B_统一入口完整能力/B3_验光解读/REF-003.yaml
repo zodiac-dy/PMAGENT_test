@@ -1,0 +1,32 @@
+# 测什么：本 YAML 测试主觉验光文本或结构化数据的解读能力，重点确认系统输出主觉验光和视力/等效球镜字段。
+# 怎么断言：回复需要命中主觉验光/最佳矫正视力/BCVA/等效球镜任一关键词，并用主觉验光 groundtruth 做轻量包含式核对。
+case_id: "REF-003"
+title: "主觉验光文本或结构化表单"
+module: "unified_entry"
+enabled: true
+description: "验证主觉验光文本或结构化数据走主觉验光解读并包含 SE/BCVA 等字段。"
+required_assets:
+  - "主觉验光"
+steps:
+  -
+    name: "提交主觉验光数据"
+    action: "send_message"  # 动作说明：发送测试集占位符展开后的主觉验光文本或结构化数据。
+    text: "{{主觉验光}}"
+    timeout_seconds: 120
+  -
+    name: "检查主觉验光"
+    action: "expect_visible"  # 断言方式：检查回复至少包含主觉验光/最佳矫正视力/BCVA/等效球镜任一关键词，并用主觉验光样本 groundtruth 轻量核对。
+    any_keywords:
+      - "主觉验光"
+      - "最佳矫正视力"
+      - "BCVA"
+      - "等效球镜"
+    groundtruth_assets:
+      - "主觉验光"
+    timeout_seconds: 30
+metadata:
+  source_doc: "../测试方案.md"
+  source_case: "REF-003"
+  coverage: "automated"
+  prefix: "REF"
+  section: "B3. 验光解读"

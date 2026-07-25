@@ -1,0 +1,97 @@
+# 测什么：本 YAML 测试统一入口历史 API 闭环，覆盖创建 response、按 response 读 history、按 conversation 读详情、列表搜索、续聊和删除。
+# 怎么断言：每个 API 步骤都断言 HTTP 200；创建时要求响应含 conversation_id 并保存 response_id/conversation_id；history、详情、列表和续聊步骤要求响应包含前面保存的 conversation_id 或 history/conversations 关键字段；删除步骤要求响应包含 deleted。
+case_id: "UE-007"
+title: "统一入口历史"
+module: "api_contract"
+enabled: true
+description: "验证统一入口 conversation list、detail、history、续聊和删除链路。"
+steps:
+  -
+    name: "创建历史样本"
+    action: "api_request"  # 动作说明：POST /api/v1/chat 创建历史样本；断言 HTTP 200 和 conversation_id，并保存 response_id、conversation_id 供后续步骤复用。
+    method: "POST"
+    path: "/api/v1/chat"
+    expected_status: 200
+    json_body:
+      input:
+        -
+          role: "user"
+          content:
+            -
+              type: "input_text"
+              text: "历史接口自动化样本。"
+      stream: false
+      metadata:
+        source: "automation_remote_case"
+        case_id: "UE-007"
+    all_keywords:
+      - "conversation_id"
+    save_fields:
+      response_id: "id"
+      conversation_id: "conversation_id"
+    timeout_seconds: 90
+  -
+    name: "读取 history"
+    action: "api_request"  # 动作说明：GET /api/v1/chat/history/{{response_id}} 读取刚创建 response 的历史；断言 HTTP 200，且响应同时包含 history 与保存的 conversation_id。
+    method: "GET"
+    path: "/api/v1/chat/history/{{response_id}}"
+    expected_status: 200
+    all_keywords:
+      - "history"
+      - "{{conversation_id}}"
+  -
+    name: "读取 conversation 详情"
+    action: "api_request"  # 动作说明：GET /api/v1/chat/conversations/{{conversation_id}} 读取会话详情；断言 HTTP 200，且响应同时包含 history 与该 conversation_id。
+    method: "GET"
+    path: "/api/v1/chat/conversations/{{conversation_id}}"
+    expected_status: 200
+    all_keywords:
+      - "history"
+      - "{{conversation_id}}"
+  -
+    name: "搜索 conversation 列表"
+    action: "api_request"  # 动作说明：用 conversation_id 作为 q 参数搜索会话列表；断言 HTTP 200，且响应包含 conversations 与该 conversation_id。
+    method: "GET"
+    path: "/api/v1/chat/conversations?limit=5&offset=0&q={{conversation_id}}"
+    expected_status: 200
+    all_keywords:
+      - "conversations"
+      - "{{conversation_id}}"
+  -
+    name: "续聊"
+    action: "api_request"  # 动作说明：POST /api/v1/chat 携带 previous_response_id 续聊；断言 HTTP 200，且响应仍包含同一个 conversation_id，并保存续聊响应里的会话 ID 供汇总去重。
+    method: "POST"
+    path: "/api/v1/chat"
+    expected_status: 200
+    json_body:
+      input:
+        -
+          role: "user"
+          content:
+            -
+              type: "input_text"
+              text: "继续这个历史样本。"
+      stream: false
+      metadata:
+        source: "automation_remote_case"
+        case_id: "UE-007"
+      previous_response_id: "{{response_id}}"
+    all_keywords:
+      - "{{conversation_id}}"
+    save_fields:
+      continued_conversation_id: "conversation_id"
+    timeout_seconds: 90
+  -
+    name: "删除 conversation"
+    action: "api_request"  # 动作说明：DELETE /api/v1/chat/conversations/{{conversation_id}} 删除测试会话；断言 HTTP 200 且响应包含 deleted。
+    method: "DELETE"
+    path: "/api/v1/chat/conversations/{{conversation_id}}"
+    expected_status: 200
+    all_keywords:
+      - "deleted"
+metadata:
+  source_doc: "../测试方案.md"
+  source_case: "UE-007"
+  coverage: "automated"
+  prefix: "UE"
+  section: "B1. 统一入口路由、上下文与历史"

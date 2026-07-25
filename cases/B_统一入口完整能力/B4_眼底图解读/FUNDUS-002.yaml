@@ -1,0 +1,32 @@
+# 测什么：本 YAML 测试双眼眼底图解读提示，确认系统能按左右眼或双眼合并的语义给出眼底报告信号。
+# 怎么断言：回复需要命中右眼/左眼/双眼/眼底任一关键词，用于判断输出保留了双眼解读语义或眼底报告语境。
+case_id: "FUNDUS-002"
+title: "双眼眼底图"
+module: "unified_entry"
+enabled: true
+description: "验证双眼眼底图输入能保留多图顺序并产出右眼左眼或双眼合并报告标记。"
+required_assets:
+  - "双眼眼底图"
+steps:
+  -
+    name: "上传双眼眼底图"
+    action: "send_message"  # 动作说明：发送“两张眼底图分别按左右眼解读”的请求，并上传眼底图测试资源。
+    text: "这里有两张眼底图，请分别按左右眼解读。"
+    images:
+      - "双眼眼底图"
+    timeout_seconds: 120
+  -
+    name: "检查双眼报告"
+    action: "expect_report_matches"  # 断言方式：检查最近助手回复至少包含右眼/左眼/双眼/眼底任一关键词。
+    any_keywords:
+      - "右眼"
+      - "左眼"
+      - "双眼"
+      - "眼底"
+    timeout_seconds: 30
+metadata:
+  source_doc: "../测试方案.md"
+  source_case: "FUNDUS-002"
+  coverage: "automated"
+  prefix: "FUNDUS"
+  section: "B4. 眼底图解读"

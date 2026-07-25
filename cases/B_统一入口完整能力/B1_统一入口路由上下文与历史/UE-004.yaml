@@ -1,0 +1,48 @@
+# 测什么：本 YAML 测试统一入口的验光路由能力，覆盖上传未说明散瞳状态的电脑验光单，以及随后提交主觉验光文本。
+# 怎么断言：电脑验光阶段要求回复命中散瞳/非散瞳/验光/补充/局限任一关键词，用于判断是否进入追问或局限说明；主觉验光阶段要求回复命中主觉验光/BCVA/最佳矫正视力/等效球镜任一关键词。
+case_id: "UE-004"
+title: "验光路由"
+module: "unified_entry"
+enabled: true
+description: "验证统一入口能识别电脑验光、主觉验光和缺散瞳状态验光输入。"
+required_assets:
+  - "非散瞳电脑验光"
+  - "主觉验光"
+steps:
+  -
+    name: "上传未说明散瞳状态验光单"
+    action: "send_message"  # 动作说明：发送电脑验光解读请求，并上传一张非散瞳电脑验光单，但文本中声明散瞳状态不确定。
+    text: "这是一张电脑验光单，请帮我解读，但我还不确定是否散瞳。"
+    images:
+      - "非散瞳电脑验光"
+    timeout_seconds: 120
+  -
+    name: "检查散瞳追问或验光输出"
+    action: "expect_report_matches"  # 断言方式：检查最近助手回复至少包含散瞳/非散瞳/验光/补充/局限任一关键词，确认系统没有忽略散瞳状态问题。
+    any_keywords:
+      - "散瞳"
+      - "非散瞳"
+      - "验光"
+      - "补充"
+      - "局限"
+    timeout_seconds: 30
+  -
+    name: "提交主觉验光文本"
+    action: "send_message"  # 动作说明：发送测试集占位符展开后的主觉验光文本数据。
+    text: "{{主觉验光}}"
+    timeout_seconds: 120
+  -
+    name: "检查主觉验光输出"
+    action: "expect_report_matches"  # 断言方式：检查最近助手回复至少包含主觉验光/BCVA/最佳矫正视力/等效球镜任一关键词。
+    any_keywords:
+      - "主觉验光"
+      - "BCVA"
+      - "最佳矫正视力"
+      - "等效球镜"
+    timeout_seconds: 30
+metadata:
+  source_doc: "../测试方案.md"
+  source_case: "UE-004"
+  coverage: "automated"
+  prefix: "UE"
+  section: "B1. 统一入口路由、上下文与历史"

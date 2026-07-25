@@ -1,0 +1,71 @@
+# 测什么：统一入口在 4 和 40 个请求同时到达时，对眼底图、验光单、普通问答和专业问答四类意图的实际响应时延。
+# 怎么断言：每档严格按 1:1:1:1 分配四类意图，所有请求从同一线程闸门同时释放；按意图输出平均、最快和最慢总实延，专业问答另输出首个思考流与最终答案完成两个节点的平均、最快和最慢时延。
+case_id: "E2-001"
+title: "统一入口"
+module: "performance"
+enabled: true
+description: "按可配置并发档位突发压测统一入口，四类意图等量分配并分别统计实际时延。"
+concurrency_levels: [4, 40, 400]
+required_assets:
+  - "散瞳电脑验光"
+  - "眼底图"
+steps:
+  -
+    name: "统一入口攻击式突发"
+    # 动作说明：并发档位由 case 顶层 concurrency_levels 决定；每档请求先完整预构建，再由同一闸门同时释放。
+    action: "api_load_test"
+    warmup_requests: 0
+    timeout_seconds: 900
+    request_variants:
+      -
+        name: "眼底图"
+        method: "POST"
+        path: "/api/v1/chat"
+        expected_status: 200
+        json_body:
+          input: [{role: "user", content: [{type: "input_text", text: "这是一张眼底图，请帮我解读。"}, {type: "input_image", image_url: "{{data_url:眼底图}}"}]}]
+          stream: false
+          metadata: {source: "automation_load_case", case_id: "E2-001", load_variant: "fundus"}
+        all_keywords: ["id", "conversation_id", "output", "metadata"]
+      -
+        name: "验光单"
+        method: "POST"
+        path: "/api/v1/chat"
+        expected_status: 200
+        json_body:
+          input: [{role: "user", content: [{type: "input_text", text: "这是散瞳后的电脑验光单，请解读。"}, {type: "input_image", image_url: "{{data_url:散瞳电脑验光}}"}]}]
+          stream: false
+          metadata: {source: "automation_load_case", case_id: "E2-001", load_variant: "refraction"}
+        all_keywords: ["id", "conversation_id", "output", "metadata"]
+      -
+        name: "普通问答"
+        method: "POST"
+        path: "/api/v1/chat"
+        expected_status: 200
+        json_body:
+          input: [{role: "user", content: [{type: "input_text", text: "请用一句话给儿童近视防控建议。"}]}]
+          stream: false
+          metadata: {source: "automation_load_case", case_id: "E2-001", load_variant: "general_chat"}
+        all_keywords: ["id", "conversation_id", "output", "metadata"]
+      -
+        name: "专业问答"
+        method: "POST"
+        path: "/api/v1/chat"
+        expected_status: 200
+        json_body:
+          input: [{role: "user", content: [{type: "input_text", text: "请依据近视防控指南，说明儿童每天户外活动和近距离用眼的建议。"}]}]
+          reasoning: {effort: "high", summary: "detailed"}
+          stream: true
+          metadata: {source: "automation_load_case", case_id: "E2-001", load_variant: "professional_qa"}
+        stream_events:
+          - {event: "response.reasoning_text.delta", metric: "first_reasoning_seconds"}
+          - {event: "response.completed", metric: "final_answer_seconds"}
+    min_success_rate: 1.0
+metadata:
+  source_doc: "../测试方案.md"
+  source_case: "E2-001"
+  coverage: "automated"
+  prefix: "E2"
+  section: "E2. 综合时延"
+  load_profile: "unified_entry_dynamic_true_concurrency"
+  bottleneck_dimension: "按眼底图、验光单、普通问答、专业问答分组的平均/最快/最慢实延；专业问答另统计首个思考流与最终答案完成时延"

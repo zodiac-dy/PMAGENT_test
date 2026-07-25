@@ -1,0 +1,32 @@
+# 测什么：本 YAML 测试统一入口能把低浓度阿托品这类专业医学问题路由到专业问答路径。
+# 怎么断言：回复需要命中阿托品/适应证/风险/复查任一专业关键词，并且在参考/引用/依据这一组里至少命中一个来源依据关键词。
+case_id: "UE-003"
+title: "专业问答路由"
+module: "unified_entry"
+enabled: true
+description: "验证专业问答问题能进入专业回答路径，并具备引用或依据等稳定信号。"
+steps:
+  -
+    name: "提交专业问题"
+    action: "send_message"  # 动作说明：发送儿童低浓度阿托品适应证、风险和复查要点的专业问题。
+    text: "儿童低浓度阿托品控制近视的适应证、风险和复查要点是什么？"
+  -
+    name: "检查专业问答"
+    action: "expect_visible"  # 断言方式：检查回复命中阿托品/适应证/风险/复查任一关键词，并包含参考/引用/依据任一来源信号。
+    any_keywords:
+      - "阿托品"
+      - "适应证"
+      - "风险"
+      - "复查"
+    keyword_groups:
+      -
+        - "参考"
+        - "引用"
+        - "依据"
+    timeout_seconds: 60
+metadata:
+  source_doc: "../测试方案.md"
+  source_case: "UE-003"
+  coverage: "automated"
+  prefix: "UE"
+  section: "B1. 统一入口路由、上下文与历史"

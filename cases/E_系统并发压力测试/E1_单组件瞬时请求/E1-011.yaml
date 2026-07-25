@@ -1,0 +1,134 @@
+# 测什么：测量 AI 诊室验光材料卡及材料解读组件的单次响应时间，并在 10 个用户同时提交验光材料时观察瞬时响应。
+# 怎么断言：每个用户独立创建 session、触发 refraction_auto_upload 材料卡并上传真实验光图；必须返回 done、验光材料结果和可继续问诊状态，成功率为 100%。
+case_id: "E1-011"
+title: "AI 诊室验光材料卡单次与瞬时并发"
+module: "performance"
+enabled: true
+description: "测量 AI 诊室验光材料卡、OCR 和材料解读链路的单次响应时间，并验证 10 个用户同时提交验光材料时的基础承载能力。"
+required_assets:
+  - "非散瞳电脑验光"
+steps:
+  -
+    name: "验光材料卡单次基线：1 用户 1 并发"
+    # 动作说明：单个用户进入验光材料卡并上传真实非散瞳电脑验光图，触发诊室材料解读。
+    action: "api_load_test"
+    warmup_requests: 0
+    total_requests: 1
+    concurrency: 1
+    timeout_seconds: 480
+    request_steps:
+      -
+        name: "创建 clinic session"
+        method: "POST"
+        path: "/api/v1/sessions"
+        expected_status: 200
+        json_body:
+          tab_key: "clinic"
+        all_keywords: ["session_id"]
+        save_fields:
+          session_id: "session_id"
+      -
+        name: "触发验光材料卡"
+        method: "POST"
+        path: "/api/v1/chat/clinic/stream"
+        expected_status: 200
+        json_body:
+          session_id: "{{session_id}}"
+          message:
+            text: "8岁男孩，双眼看远处和黑板模糊一个月，没有眼痛；手里已有医院电脑验光单，请在 AI 诊室收集验光材料。"
+            images: []
+        all_keywords: ["done", "red_flag_screening"]
+      -
+        name: "进入验光材料卡"
+        method: "POST"
+        path: "/api/v1/chat/clinic/structured-submit"
+        expected_status: 200
+        json_body:
+          session_id: "{{session_id}}"
+          question_id: "red_flag_screening"
+          multi_choice_answers: ["none"]
+        all_keywords: ["done", "refraction_auto_upload", "pending_input"]
+        save_fields:
+          question_id: "pending_input.question_id"
+      -
+        name: "提交真实验光材料"
+        method: "POST"
+        path: "/api/v1/chat/clinic/structured-submit"
+        expected_status: 200
+        json_body:
+          session_id: "{{session_id}}"
+          question_id: "{{question_id}}"
+          refraction_auto_upload_submission:
+            images: ["{{base64:非散瞳电脑验光}}"]
+            cycloplegia: "非散瞳"
+            note: "自动化瞬时压力测试验光材料。"
+        all_keywords: ["done", "验光", "pending_input", "has_report"]
+        any_keywords: ["继续问诊", "未提供验光单", "下一步", "主觉验光"]
+    min_success_rate: 1.0
+    max_p95_seconds: 1200.0
+  -
+    name: "验光材料卡瞬时请求：10 用户 10 并发"
+    # 动作说明：10 个用户同时进入验光材料卡并上传真实验光图，观察诊室 OCR/解读链路的瞬时响应。
+    action: "api_load_test"
+    warmup_requests: 0
+    total_requests: 10
+    concurrency: 10
+    timeout_seconds: 600
+    request_steps:
+      -
+        name: "创建 clinic session"
+        method: "POST"
+        path: "/api/v1/sessions"
+        expected_status: 200
+        json_body:
+          tab_key: "clinic"
+        all_keywords: ["session_id"]
+        save_fields:
+          session_id: "session_id"
+      -
+        name: "触发验光材料卡"
+        method: "POST"
+        path: "/api/v1/chat/clinic/stream"
+        expected_status: 200
+        json_body:
+          session_id: "{{session_id}}"
+          message:
+            text: "8岁男孩，双眼看远处和黑板模糊一个月，没有眼痛；手里已有医院电脑验光单，请在 AI 诊室收集验光材料。"
+            images: []
+        all_keywords: ["done", "red_flag_screening"]
+      -
+        name: "进入验光材料卡"
+        method: "POST"
+        path: "/api/v1/chat/clinic/structured-submit"
+        expected_status: 200
+        json_body:
+          session_id: "{{session_id}}"
+          question_id: "red_flag_screening"
+          multi_choice_answers: ["none"]
+        all_keywords: ["done", "refraction_auto_upload", "pending_input"]
+        save_fields:
+          question_id: "pending_input.question_id"
+      -
+        name: "提交真实验光材料"
+        method: "POST"
+        path: "/api/v1/chat/clinic/structured-submit"
+        expected_status: 200
+        json_body:
+          session_id: "{{session_id}}"
+          question_id: "{{question_id}}"
+          refraction_auto_upload_submission:
+            images: ["{{base64:非散瞳电脑验光}}"]
+            cycloplegia: "非散瞳"
+            note: "自动化瞬时压力测试验光材料。"
+        all_keywords: ["done", "验光", "pending_input", "has_report"]
+        any_keywords: ["继续问诊", "未提供验光单", "下一步", "主觉验光"]
+    min_success_rate: 1.0
+    max_p95_seconds: 1800.0
+metadata:
+  source_doc: "../测试方案.md"
+  source_case: "E1-011"
+  coverage: "automated"
+  prefix: "E1"
+  section: "E1. 单组件瞬时请求"
+  load_profile: "clinic_refraction_material_single_and_instant_10"
+  bottleneck_dimension: "诊室验光材料卡 + OCR + 验光解读组件"

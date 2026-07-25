@@ -1,0 +1,206 @@
+# 测什么：测量统一入口多轮上下文压缩和电脑验光散瞳追问两个内部编排组件的单次响应时间，并验证 10 个独立用户序列瞬时到达时的响应。
+# 怎么断言：每个阶段都让每个虚拟用户独立完成自己的 API 序列；上下文序列必须保存并续接 previous_response_id，验光序列必须先得到散瞳追问再提交补充信息继续解读，1/10 两档成功率均为 100%。
+case_id: "E1-007"
+title: "统一入口上下文与验光追问单次及瞬时并发"
+module: "performance"
+enabled: true
+description: "测量统一入口历史上下文压缩和电脑验光散瞳追问编排组件的单次响应时间，并验证 10 个多步用户序列瞬时到达时的基础承载能力。"
+required_assets:
+  - "散瞳电脑验光"
+steps:
+  -
+    name: "多轮上下文单次基线：1 用户 1 并发"
+    # 动作说明：每个用户先发送较长首轮信息，再使用 response_id 续聊，触发历史上下文整理/压缩路径。
+    action: "api_load_test"
+    warmup_requests: 0
+    total_requests: 1
+    concurrency: 1
+    timeout_seconds: 240
+    request_steps:
+      -
+        name: "创建较长历史"
+        method: "POST"
+        path: "/api/v1/chat"
+        expected_status: 200
+        json_body:
+          input:
+            -
+              role: "user"
+              content:
+                -
+                  type: "input_text"
+                  text: "孩子8岁，男孩，最近一个月看黑板模糊，晚上阅读容易疲劳，平时每天户外活动不足一小时，近距离用眼时间较长，父母一方有近视，过去半年没有做过散瞳验光，也没有眼痛、闪光或幕帘样遮挡。请先整理这些信息，并说明后续近视防控需要重点关注年龄、发病时间、单眼双眼、户外活动、近距离用眼、家族史、验光资料、眼底检查、复查频率和就医边界。"
+          stream: false
+        all_keywords: ["id", "conversation_id", "output", "metadata"]
+        save_fields:
+          response_id: "id"
+      -
+        name: "续接历史并请求追问"
+        method: "POST"
+        path: "/api/v1/chat"
+        expected_status: 200
+        json_body:
+          previous_response_id: "{{response_id}}"
+          input:
+            -
+              role: "user"
+              content:
+                -
+                  type: "input_text"
+                  text: "请基于上一轮信息给出下一步检查和复查建议。"
+          stream: false
+        all_keywords: ["id", "conversation_id", "output", "metadata"]
+        any_keywords: ["复查", "验光", "户外", "检查", "建议"]
+    min_success_rate: 1.0
+    max_p95_seconds: 480.0
+  -
+    name: "多轮上下文瞬时请求：10 用户 10 并发"
+    # 动作说明：10 个用户同时执行独立的首轮长历史和续聊序列，观察上下文压缩及后续回答的瞬时响应。
+    action: "api_load_test"
+    warmup_requests: 0
+    total_requests: 10
+    concurrency: 10
+    timeout_seconds: 360
+    request_steps:
+      -
+        name: "创建较长历史"
+        method: "POST"
+        path: "/api/v1/chat"
+        expected_status: 200
+        json_body:
+          input:
+            -
+              role: "user"
+              content:
+                -
+                  type: "input_text"
+                  text: "孩子8岁，男孩，最近一个月看黑板模糊，晚上阅读容易疲劳，平时每天户外活动不足一小时，近距离用眼时间较长，父母一方有近视，过去半年没有做过散瞳验光，也没有眼痛、闪光或幕帘样遮挡。请先整理这些信息，并说明后续近视防控需要重点关注年龄、发病时间、单眼双眼、户外活动、近距离用眼、家族史、验光资料、眼底检查、复查频率和就医边界。"
+          stream: false
+        all_keywords: ["id", "conversation_id", "output", "metadata"]
+        save_fields:
+          response_id: "id"
+      -
+        name: "续接历史并请求追问"
+        method: "POST"
+        path: "/api/v1/chat"
+        expected_status: 200
+        json_body:
+          previous_response_id: "{{response_id}}"
+          input:
+            -
+              role: "user"
+              content:
+                -
+                  type: "input_text"
+                  text: "请基于上一轮信息给出下一步检查和复查建议。"
+          stream: false
+        all_keywords: ["id", "conversation_id", "output", "metadata"]
+        any_keywords: ["复查", "验光", "户外", "检查", "建议"]
+    min_success_rate: 1.0
+    max_p95_seconds: 720.0
+  -
+    name: "验光散瞳追问单次基线：1 用户 1 并发"
+    # 动作说明：上传验光图片但不提供散瞳状态，触发统一入口的散瞳追问组件并保存 response_id。
+    action: "api_load_test"
+    warmup_requests: 0
+    total_requests: 1
+    concurrency: 1
+    timeout_seconds: 240
+    request_steps:
+      -
+        name: "触发散瞳追问"
+        method: "POST"
+        path: "/api/v1/chat"
+        expected_status: 200
+        json_body:
+          input:
+            -
+              role: "user"
+              content:
+                -
+                  type: "input_text"
+                  text: "这是一张电脑验光单，请帮我解读。"
+                -
+                  type: "input_image"
+                  image_url: "{{data_url:散瞳电脑验光}}"
+          stream: false
+        all_keywords: ["id", "conversation_id", "output", "metadata"]
+        any_keywords: ["散瞳", "非散瞳", "验光"]
+        save_fields:
+          response_id: "id"
+      -
+        name: "提交散瞳状态并完成解读"
+        method: "POST"
+        path: "/api/v1/chat"
+        expected_status: 200
+        json_body:
+          previous_response_id: "{{response_id}}"
+          input:
+            -
+              role: "user"
+              content:
+                -
+                  type: "input_text"
+                  text: "非散瞳，9岁女孩，请继续解读。"
+          stream: false
+        all_keywords: ["id", "conversation_id", "output", "metadata"]
+        any_keywords: ["验光", "球镜", "柱镜", "SE", "等效球镜"]
+    min_success_rate: 1.0
+    max_p95_seconds: 600.0
+  -
+    name: "验光散瞳追问瞬时请求：10 用户 10 并发"
+    # 动作说明：10 个用户同时执行验光图片上传、散瞳追问和补充状态序列，观察追问编排的瞬时响应。
+    action: "api_load_test"
+    warmup_requests: 0
+    total_requests: 10
+    concurrency: 10
+    timeout_seconds: 420
+    request_steps:
+      -
+        name: "触发散瞳追问"
+        method: "POST"
+        path: "/api/v1/chat"
+        expected_status: 200
+        json_body:
+          input:
+            -
+              role: "user"
+              content:
+                -
+                  type: "input_text"
+                  text: "这是一张电脑验光单，请帮我解读。"
+                -
+                  type: "input_image"
+                  image_url: "{{data_url:散瞳电脑验光}}"
+          stream: false
+        all_keywords: ["id", "conversation_id", "output", "metadata"]
+        any_keywords: ["散瞳", "非散瞳", "验光"]
+        save_fields:
+          response_id: "id"
+      -
+        name: "提交散瞳状态并完成解读"
+        method: "POST"
+        path: "/api/v1/chat"
+        expected_status: 200
+        json_body:
+          previous_response_id: "{{response_id}}"
+          input:
+            -
+              role: "user"
+              content:
+                -
+                  type: "input_text"
+                  text: "非散瞳，9岁女孩，请继续解读。"
+          stream: false
+        all_keywords: ["id", "conversation_id", "output", "metadata"]
+        any_keywords: ["验光", "球镜", "柱镜", "SE", "等效球镜"]
+    min_success_rate: 1.0
+    max_p95_seconds: 900.0
+metadata:
+  source_doc: "../测试方案.md"
+  source_case: "E1-007"
+  coverage: "automated"
+  prefix: "E1"
+  section: "E1. 单组件瞬时请求"
+  load_profile: "unified_context_and_refraction_followup_single_and_instant_10"
+  bottleneck_dimension: "上下文压缩 + 验光散瞳追问编排"

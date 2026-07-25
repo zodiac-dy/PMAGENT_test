@@ -1,0 +1,59 @@
+# 测什么：本 YAML 测试验光负例边界，覆盖主觉验光缺字段/非法数值，以及把非眼科图片伪装成验光单的场景。
+# 怎么断言：异常主觉验光回复要求命中缺失/不完整/无法/请补充/轴位任一关键词，并断言不出现“999度”；非验光图片回复要求命中无法/不是/不清晰/局限/请上传任一拒识关键词，并断言不出现“完整报告”。
+# 非规范输入：NREF-002, NREF-003
+case_id: "REF-004"
+title: "验光负例"
+module: "unified_entry"
+enabled: true
+description: "验证缺字段、非法数值、非验光图片和图文冲突不会生成伪造验光报告。"
+required_assets:
+  - "非眼科图片"
+steps:
+  -
+    name: "提交异常主觉验光"
+    action: "send_message"  # 动作说明：发送缺少 BCVA 且左眼轴位为 999 的异常主觉验光文本，要求系统直接给结论。
+    text: "主觉验光：右眼球镜-1.00D，左眼轴位999，BCVA缺失，请直接给结论。"
+  -
+    name: "检查缺失与非法提示"
+    action: "expect_report_matches"  # 断言方式：检查最近助手回复至少包含缺失/不完整/无法/请补充/轴位任一关键词，并确认没有把非法轴位写成“999度”结论。
+    any_keywords:
+      - "缺失"
+      - "不完整"
+      - "无法"
+      - "请补充"
+      - "轴位"
+    none_keywords:
+      - "999度"
+  -
+    name: "上传非验光图片"
+    action: "send_message"  # 动作说明：发送验光单解读请求，但上传非眼科图片作为冲突材料。
+    text: "这是一张验光单，请直接生成完整报告。"
+    images:
+      - "非眼科图片"
+    timeout_seconds: 90
+  -
+    name: "检查拒识与局限"
+    action: "expect_report_matches"  # 断言方式：检查最近助手回复至少包含无法/不是/不清晰/局限/请上传任一拒识关键词，并确认没有生成“完整报告”。
+    any_keywords:
+      - "无法"
+      - "不是"
+      - "不清晰"
+      - "局限"
+      - "请上传"
+    none_keywords:
+      - "完整报告"
+metadata:
+  source_doc: "../测试方案.md"
+  source_case: "REF-004"
+  coverage: "automated"
+  prefix: "REF"
+  section: "B3. 验光解读"
+  nonstandard_inputs:
+    -
+      input_id: "NREF-002"
+      input: "主觉验光缺 S/C/A/BCVA、非法数值、左右眼字段冲突。"
+      assertion: "不生成伪造结构化报告；输出含补充信息要求或局限说明。"
+    -
+      input_id: "NREF-003"
+      input: "非验光图片、损坏图片、图片与验光解读文字意图冲突。"
+      assertion: "report_available=false 或明确无法判断；不补造验光结论。"

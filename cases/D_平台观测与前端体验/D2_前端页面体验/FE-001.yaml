@@ -1,0 +1,26 @@
+# 测什么：验证远程首页基础布局可正常渲染，主页面能看到统一入口、AI 诊室、历史入口或聊天输入框等关键导航元素。
+# 怎么断言：打开根路径 / 后，用 any_keywords 核验至少出现统一聊天入口、AI 智能诊室、历史或聊天输入框之一；同时用 none_keywords 断言页面不得出现 undefined 或 NaN。
+case_id: "FE-001"
+title: "主页面布局"
+module: "frontend_component"
+enabled: true
+description: "验证主页面可见统一入口、AI 诊室、历史入口和基础导航元素。"
+steps:
+  -
+    name: "打开首页"
+    action: "open_url"  # 动作：打开远程 PMAGENT 首页根路径，检查首屏基础导航和主模块是否渲染。
+    text: "/"
+    any_keywords:
+      - "统一聊天入口"  # 核验：出现统一入口标题即可说明统一聊天模块可见。
+      - "AI 智能诊室"  # 核验：出现 AI 诊室标题即可说明诊室模块入口可见。
+      - "历史"  # 核验：出现历史文案即可说明历史入口或历史区域可见。
+      - "聊天输入框"  # 核验：出现聊天输入框可访问名称即可说明输入区域存在。
+    none_keywords:
+      - "undefined"  # 核验：页面不得泄漏 undefined，避免前端未初始化字段直接展示。
+      - "NaN"  # 核验：页面不得泄漏 NaN，避免数值渲染异常。
+metadata:
+  source_doc: "../测试方案.md"
+  source_case: "FE-001"
+  coverage: "automated"
+  prefix: "FE"
+  section: "D2. 前端页面体验"

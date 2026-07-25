@@ -1,0 +1,80 @@
+# 测什么：测量眼底图视觉解读组件的单次请求时间，并在 10 张眼底图同一时刻到达时观察视觉模型、摘要和预测服务的瞬时响应。
+# 怎么断言：先以 1 请求/1 并发建立单次基线，再以 10 请求/10 并发瞬时上传真实眼底图；所有响应必须为 HTTP 200，包含核心响应字段并命中眼底输出信号，成功率为 100%，报告 p95 和吞吐量。
+case_id: "E1-004"
+title: "眼底图解读单次与瞬时并发"
+module: "performance"
+enabled: true
+description: "测量眼底图视觉解读的单次响应时间，并验证 10 个图片请求瞬时到达时的基础承载能力。"
+required_assets:
+  - "眼底图"
+steps:
+  -
+    name: "眼底图单次基线：1 请求 1 并发"
+    # 动作说明：只上传 1 张真实眼底图，记录眼底视觉分析、预测和摘要链路的单次响应时间。
+    action: "api_load_test"
+    method: "POST"
+    path: "/api/v1/chat"
+    warmup_requests: 0
+    total_requests: 1
+    concurrency: 1
+    timeout_seconds: 240
+    json_body:
+      input:
+        -
+          role: "user"
+          content:
+            -
+              type: "input_text"
+              text: "这是一张眼底图，请帮我解读。"
+            -
+              type: "input_image"
+              image_url: "{{data_url:眼底图}}"
+      stream: false
+      metadata:
+        source: "automation_load_case"
+        case_id: "E1-004"
+        load_profile: "component_single_request"
+    expected_status: 200
+    all_keywords: ["id", "conversation_id", "output", "metadata"]
+    any_keywords: ["眼底", "视盘", "黄斑", "报告"]
+    min_success_rate: 1.0
+    max_p95_seconds: 300.0
+  -
+    name: "眼底图瞬时请求：10 请求 10 并发"
+    # 动作说明：10 个独立眼底图请求同时上传，观察眼底视觉模型、摘要和预测服务的瞬时响应。
+    action: "api_load_test"
+    method: "POST"
+    path: "/api/v1/chat"
+    warmup_requests: 0
+    total_requests: 10
+    concurrency: 10
+    timeout_seconds: 420
+    json_body:
+      input:
+        -
+          role: "user"
+          content:
+            -
+              type: "input_text"
+              text: "这是一张眼底图，请帮我解读。"
+            -
+              type: "input_image"
+              image_url: "{{data_url:眼底图}}"
+      stream: false
+      metadata:
+        source: "automation_load_case"
+        case_id: "E1-004"
+        load_profile: "component_instant_10"
+    expected_status: 200
+    all_keywords: ["id", "conversation_id", "output", "metadata"]
+    any_keywords: ["眼底", "视盘", "黄斑", "报告"]
+    min_success_rate: 1.0
+    max_p95_seconds: 600.0
+metadata:
+  source_doc: "../测试方案.md"
+  source_case: "E1-004"
+  coverage: "automated"
+  prefix: "E1"
+  section: "E1. 单组件瞬时请求"
+  load_profile: "fundus_single_and_instant_10"
+  bottleneck_dimension: "眼底视觉模型 + 摘要模型 + 近视预测服务"

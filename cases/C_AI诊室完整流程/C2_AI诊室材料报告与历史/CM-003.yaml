@@ -1,0 +1,73 @@
+# 测什么：clinic report 接口能基于诊室会话上下文生成 rendered_report，并返回专业版/家长版报告相关信号。
+# 怎么断言：创建诊室会话、生成上下文、保存 active-child 的 conversation_id 并请求 report，检查 HTTP 200、rendered_report、report 和家长版相关关键词。
+case_id: "CM-003"
+title: "生成诊室报告"
+module: "api_contract"
+enabled: true
+description: "验证 clinic report 接口能基于会话上下文生成 rendered_report 和家长版报告信号。"
+steps:
+  -
+    name: "创建 clinic session"
+    action: "api_request"
+    # 动作说明：调用会话创建接口，为后续报告生成准备一个新的 clinic session。
+    method: "POST"
+    path: "/api/v1/sessions"
+    # 断言说明：断言接口返回 HTTP 200，并从响应 JSON 的 session_id 字段保存变量，供问诊和报告接口复用。
+    expected_status: 200
+    json_body:
+      tab_key: "clinic"
+    save_fields:
+      session_id: "session_id"
+  -
+    name: "生成问诊上下文"
+    action: "api_request"
+    # 动作说明：向 clinic stream 接口发送“8岁男孩，双眼看黑板不清楚一周。”，生成可用于报告接口的问诊上下文。
+    method: "POST"
+    path: "/api/v1/chat/clinic/stream"
+    # 断言说明：断言接口返回 HTTP 200，响应内容包含 done，确认本轮流式问诊输出完成。
+    expected_status: 200
+    json_body:
+      session_id: "{{session_id}}"
+      message:
+        text: "8岁男孩，双眼看黑板不清楚一周。"
+        images: []
+    all_keywords:
+      - "done"
+    timeout_seconds: 120
+  -
+    name: "读取 active-child"
+    action: "api_request"
+    # 动作说明：基于当前 session_id 查询 clinic tab 的活跃子会话，获取本轮 AI 诊室 conversation_id。
+    method: "POST"
+    path: "/api/v1/sessions/{{session_id}}/active-child"
+    # 断言说明：断言接口返回 HTTP 200，响应体包含 conversation_id，并保存该字段供报告汇总展示。
+    expected_status: 200
+    json_body:
+      tab_key: "clinic"
+    all_keywords:
+      - "conversation_id"
+    save_fields:
+      conversation_id: "conversation_id"
+  -
+    name: "生成 clinic report"
+    action: "api_request"
+    # 动作说明：使用当前 session_id 调用 clinic report 接口，触发诊室报告生成。
+    method: "POST"
+    path: "/api/v1/chat/clinic/report?session_id={{session_id}}"
+    # 断言说明：断言接口返回 HTTP 200，响应体必须包含 rendered_report 和 report，并至少命中 parent、家长、summary 中的一个家长版/摘要信号。
+    expected_status: 200
+    json_body: {}
+    all_keywords:
+      - "rendered_report"
+      - "report"
+    any_keywords:
+      - "parent"
+      - "家长"
+      - "summary"
+    timeout_seconds: 120
+metadata:
+  source_doc: "../测试方案.md"
+  source_case: "CM-003"
+  coverage: "automated"
+  prefix: "CM"
+  section: "C2. AI 诊室材料、报告与历史"

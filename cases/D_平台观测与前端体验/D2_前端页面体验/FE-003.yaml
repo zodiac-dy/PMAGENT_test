@@ -1,0 +1,35 @@
+# 测什么：验证统一入口可以携带非眼科图片发送消息，并能得到图片能力、眼科适用性或局限性相关反馈，覆盖图片上传基础链路。
+# 怎么断言：发送带“非眼科图片”资源的问题后，用 any_keywords 核验回复包含图片、无法、眼科、上传、局限之一；同时用 none_keywords 断言页面不得出现 undefined 或 NaN。
+case_id: "FE-003"
+title: "图片上传"
+module: "unified_entry"
+enabled: true
+description: "验证图片上传预览、非眼科图片输入和历史 image_refs 的前端链路基础可用。"
+required_assets:
+  - "非眼科图片"
+steps:
+  -
+    name: "上传非眼科图片"
+    action: "send_message"  # 动作：向统一入口发送“请判断这张图片能否用于眼科分析。”并附带一张非眼科图片。
+    text: "请判断这张图片能否用于眼科分析。"
+    images:
+      - "非眼科图片"  # 动作：从测试资源中抽取非眼科图片，验证上传和随消息提交链路。
+    timeout_seconds: 90
+  -
+    name: "检查图片上传响应"
+    action: "expect_visible"  # 动作：等待页面或助手回复出现图片判断结果或能力边界说明。
+    any_keywords:
+      - "图片"  # 核验：回复提到图片即可说明图片输入被识别。
+      - "无法"  # 核验：回复提到无法即可说明非眼科图片可能被拒绝或限制分析。
+      - "眼科"  # 核验：回复提到眼科即可说明判断围绕眼科分析场景。
+      - "上传"  # 核验：回复提到上传即可说明前端上传链路有反馈。
+      - "局限"  # 核验：回复提到局限即可说明系统说明了图片分析边界。
+    none_keywords:
+      - "undefined"  # 核验：页面不得泄漏 undefined。
+      - "NaN"  # 核验：页面不得泄漏 NaN。
+metadata:
+  source_doc: "../测试方案.md"
+  source_case: "FE-003"
+  coverage: "automated"
+  prefix: "FE"
+  section: "D2. 前端页面体验"

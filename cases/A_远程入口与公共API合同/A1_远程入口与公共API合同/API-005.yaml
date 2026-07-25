@@ -1,0 +1,48 @@
+# 测什么：验证 session 创建已收紧为 clinic 专用，并确认固定 clinic runtime-state 路径可用。
+# 怎么断言：创建 clinic session 返回 200；非 clinic session 创建返回 422；固定 /api/v1/chat/clinic/runtime-state 可读取。
+case_id: "API-005"
+title: "clinic 专用 session 与固定路径"
+module: "api_contract"
+enabled: true
+description: "验证 clinic session 创建可用，非 clinic session 被拒绝，clinic 固定路径可用且非 clinic 动态 tab 路径已移除。"
+steps:
+  -
+    name: "创建 clinic session"
+    # 动作说明：向 session 接口发送 tab_key=clinic，创建一个 AI 诊室会话供后续状态查询引用。
+    action: "api_request" # 发起 POST /api/v1/sessions 请求。
+    method: "POST"
+    path: "/api/v1/sessions"
+    # 核验说明：断言 HTTP 200，并检查响应正文包含 session_id；同时保存 session_id 给后续状态查询使用。
+    expected_status: 200
+    json_body:
+      tab_key: "clinic"
+    all_keywords:
+      - "session_id"
+    save_fields:
+      session_id: "session_id"
+  -
+    name: "非 clinic session 拒绝"
+    # 动作说明：尝试创建 general session，确认 session API 只接受 clinic。
+    action: "api_request" # 发起 POST /api/v1/sessions 请求。
+    method: "POST"
+    path: "/api/v1/sessions"
+    # 核验说明：断言 HTTP 422，说明非 clinic session 在请求 schema 层被拒绝。
+    expected_status: 422
+    json_body:
+      tab_key: "general"
+  -
+    name: "固定 clinic runtime-state 可用"
+    # 动作说明：使用刚创建的 clinic session_id 调用固定 clinic runtime-state 路径。
+    action: "api_request" # 发起 GET /api/v1/chat/clinic/runtime-state 请求。
+    method: "GET"
+    path: "/api/v1/chat/clinic/runtime-state?session_id={{session_id}}"
+    # 核验说明：断言 HTTP 200，确认固定 clinic 路径仍可读取 session 状态。
+    expected_status: 200
+    all_keywords:
+      - "session_id"
+metadata:
+  source_doc: "../测试方案.md"
+  source_case: "API-005"
+  coverage: "automated"
+  prefix: "API"
+  section: "A. 远程入口与公共 API 合同"

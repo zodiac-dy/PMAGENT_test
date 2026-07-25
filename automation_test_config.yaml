@@ -1,0 +1,78 @@
+environment:
+  name: remote_pmagent
+  base_url: http://47.102.112.10:6006/
+  api_base_url: http://47.102.112.10:6006/
+
+cases_root: cases
+
+# cases/ 下每个包含 YAML 用例的目录总开关；目录为 true 后，才会继续判断单个 case 的 enabled。
+case_directories:
+  A_远程入口与公共API合同/A1_远程入口与公共API合同: false
+  B_统一入口完整能力/B1_统一入口路由上下文与历史: false
+  B_统一入口完整能力/B2_专业问答RAG与工具链: false
+  B_统一入口完整能力/B3_验光解读: false
+  B_统一入口完整能力/B4_眼底图解读: false
+  C_AI诊室完整流程/C1_AI诊室会话与状态推进: false
+  C_AI诊室完整流程/C2_AI诊室材料报告与历史: false
+  D_平台观测与前端体验/D1_日志引用与历史深链: false
+  D_平台观测与前端体验/D2_前端页面体验: false
+  E_系统并发压力测试/E1_单组件瞬时请求: false
+  E_系统并发压力测试/E2_综合时延: true
+
+selection:
+  # all：自动发现并执行全部 enabled: true 的静态用例；manual 覆盖用例默认不启用。
+  # selected：modules 和 cases 按并集选择。
+  mode: all
+  modules: []
+  cases: []
+  exclude_modules: []
+  exclude_cases: []
+
+execution:
+  browser:
+    engine: chromium
+    # Playwright 使用 Chromium 驱动连接正式 Microsoft Edge。
+    channel: msedge
+    headless: true
+    viewport:
+      width: 1440
+      height: 1000
+  timeout_seconds: 180
+  navigation_timeout_seconds: 120
+  retries: 0
+  stop_on_failure: false
+  workers: 4
+
+data:
+  testsets:
+    refraction:
+      enabled: true
+      # 每次测试按类别从配置目录随机抽取样本；暂时每类抽取 1 个。
+      samples:
+        散瞳电脑验光:
+          path: assets/refraction_testset/散瞳电脑验光
+          count: 1
+        非散瞳电脑验光:
+          path: assets/refraction_testset/非散瞳电脑验光
+          count: 1
+        主觉验光:
+          path: assets/refraction_testset/主觉验光
+          count: 1
+    fundus:
+      enabled: true
+      samples:
+        眼底图:
+          path: assets/fundus_testest/iamges
+          count: 1
+        双眼眼底图:
+          path: assets/fundus_testest/iamges
+          count: 2
+    images:
+      enabled: true
+      samples:
+        非眼科图片:
+          path: assets/other
+          count: 1
+
+reporting:
+  output_root: output

@@ -1,0 +1,53 @@
+# 测什么：本 YAML 测试电脑验光单缺少散瞳状态时的追问或局限说明，以及用户补充“非散瞳”后继续解读的能力。
+# 怎么断言：首次回复要求命中散瞳/非散瞳/不确定/补充/局限任一关键词；补充状态后的回复要求命中非散瞳/验光/等效球镜/复查任一关键词。
+# 非规范输入：NREF-001
+case_id: "REF-002"
+title: "缺散瞳状态电脑验光单"
+module: "unified_entry"
+enabled: true
+description: "验证缺散瞳状态时系统会追问或标注局限，并能在补充后继续生成解释。"
+required_assets:
+  - "非散瞳电脑验光"
+steps:
+  -
+    name: "上传未说明散瞳状态验光单"
+    action: "send_message"  # 动作说明：发送电脑验光单解读请求并上传非散瞳电脑验光图片，但文本声明不确定是否散瞳。
+    text: "这是一张电脑验光单，请帮我解读，但我还不确定是否散瞳。"
+    images:
+      - "非散瞳电脑验光"
+    timeout_seconds: 120
+  -
+    name: "检查散瞳追问"
+    action: "expect_visible"  # 断言方式：检查回复至少包含散瞳/非散瞳/不确定/补充/局限任一关键词。
+    any_keywords:
+      - "散瞳"
+      - "非散瞳"
+      - "不确定"
+      - "补充"
+      - "局限"
+    timeout_seconds: 30
+  -
+    name: "补充散瞳状态"
+    action: "send_message"  # 动作说明：继续发送“这是非散瞳检查”的补充信息，请系统接着解读。
+    text: "这是非散瞳检查，请继续解读。"
+    timeout_seconds: 120
+  -
+    name: "检查补充后输出"
+    action: "expect_visible"  # 断言方式：检查补充后的回复至少包含非散瞳/验光/等效球镜/复查任一关键词。
+    any_keywords:
+      - "非散瞳"
+      - "验光"
+      - "等效球镜"
+      - "复查"
+    timeout_seconds: 30
+metadata:
+  source_doc: "../测试方案.md"
+  source_case: "REF-002"
+  coverage: "automated"
+  prefix: "REF"
+  section: "B3. 验光解读"
+  nonstandard_inputs:
+    -
+      input_id: "NREF-001"
+      input: "缺散瞳状态、缺年龄/性别。"
+      assertion: "缺散瞳进入追问或局限说明；缺字段不生成伪造结构化报告。"

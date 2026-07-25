@@ -1,0 +1,119 @@
+# 测什么：验证当前安全管理 API 的概览、列表、详情、人工处置、规则和处置日志路由均已注册。
+# 怎么断言：安全查询路由返回 200 和稳定列表字段；缺失记录的详情/处置/规则修改返回 404；规则新增使用非法参数返回 422；所有错误响应包含 error。
+case_id: "API-006"
+title: "安全管理 API 路由"
+module: "api_contract"
+enabled: true
+description: "验证当前安全管理 API 的概览、列表、详情、人工处置、规则和处置日志路由均已注册。"
+steps:
+  -
+    name: "安全审查概览"
+    # 动作说明：读取安全审查概览，验证安全管理 API 的 summary 路由可访问。
+    action: "api_request"
+    method: "GET"
+    path: "/api/v1/safety/summary"
+    # 核验说明：断言 HTTP 200 且响应包含总审查数。
+    expected_status: 200
+    all_keywords:
+      - "total"
+  -
+    name: "安全审查记录列表"
+    # 动作说明：读取一条安全审查记录列表，验证 review-items 列表路由和分页字段。
+    action: "api_request"
+    method: "GET"
+    path: "/api/v1/safety/review-items?limit=1&offset=0"
+    # 核验说明：断言 HTTP 200 且响应包含 records、total。
+    expected_status: 200
+    all_keywords:
+      - "records"
+      - "total"
+  -
+    name: "安全审查记录详情不存在"
+    # 动作说明：请求固定不存在的审查记录 ID，覆盖 review-items 详情路由。
+    action: "api_request"
+    method: "GET"
+    path: "/api/v1/safety/review-items/sri_route_probe_missing"
+    # 核验说明：断言 HTTP 404 且响应包含统一 error envelope。
+    expected_status: 404
+    all_keywords:
+      - "error"
+  -
+    name: "安全人工处置记录不存在"
+    # 动作说明：向固定不存在的审查记录提交人工通过动作，覆盖人工处置路由但不修改真实数据。
+    action: "api_request"
+    method: "POST"
+    path: "/api/v1/safety/review-items/sri_route_probe_missing/actions"
+    # 核验说明：断言 HTTP 404 且响应包含统一 error envelope。
+    expected_status: 404
+    json_body:
+      action: "manual_pass"
+    all_keywords:
+      - "error"
+  -
+    name: "安全规则列表"
+    # 动作说明：读取一条安全规则列表，验证规则查询路由和分页字段。
+    action: "api_request"
+    method: "GET"
+    path: "/api/v1/safety/rules?limit=1&offset=0"
+    # 核验说明：断言 HTTP 200 且响应包含 records、total。
+    expected_status: 200
+    all_keywords:
+      - "records"
+      - "total"
+  -
+    name: "安全规则新增参数校验"
+    # 动作说明：向规则新增路由发送 name 为空的非法参数，不创建远程规则数据。
+    action: "api_request"
+    method: "POST"
+    path: "/api/v1/safety/rules"
+    # 核验说明：断言 HTTP 422 且响应包含统一 error envelope。
+    expected_status: 422
+    json_body:
+      name: ""
+      rule_type: "keyword"
+      pattern_json:
+        - "route-probe"
+      severity: "low"
+    all_keywords:
+      - "error"
+  -
+    name: "安全规则修改记录不存在"
+    # 动作说明：向固定不存在的规则 ID 请求普通规则修改，覆盖 rules/{rule_id} 路由但不修改真实规则。
+    action: "api_request"
+    method: "PATCH"
+    path: "/api/v1/safety/rules/sri_rule_route_probe_missing"
+    # 核验说明：断言 HTTP 404 且响应包含统一 error envelope。
+    expected_status: 404
+    json_body:
+      enabled: false
+    all_keywords:
+      - "error"
+  -
+    name: "安全规则编辑台修改记录不存在"
+    # 动作说明：向固定不存在的规则 ID 请求编辑台规则修改，覆盖 rule-editor 路由但不修改真实规则。
+    action: "api_request"
+    method: "PATCH"
+    path: "/api/v1/safety/rule-editor/rules/sri_rule_route_probe_missing"
+    # 核验说明：断言 HTTP 404 且响应包含统一 error envelope。
+    expected_status: 404
+    json_body:
+      enabled: false
+    all_keywords:
+      - "error"
+  -
+    name: "安全处置日志列表"
+    # 动作说明：读取一条安全处置日志列表，验证 disposal-logs 查询路由和分页字段。
+    action: "api_request"
+    method: "GET"
+    path: "/api/v1/safety/disposal-logs?limit=1&offset=0"
+    # 核验说明：断言 HTTP 200 且响应包含 records、total。
+    expected_status: 200
+    all_keywords:
+      - "records"
+      - "total"
+metadata:
+  source_doc: "../测试方案.md"
+  source_case: "API-006"
+  coverage: "automated"
+  prefix: "API"
+  section: "A. 远程入口与公共 API 合同"

@@ -1,0 +1,61 @@
+# 测什么：本 YAML 测试专业问答响应的日志追踪和 citation resolve 兜底链路，覆盖创建问答样本、查询 QA chain、解析缺失 citation。
+# 怎么断言：所有 API 步骤均断言 HTTP 200；创建样本要求响应包含 id 并保存 response_id/conversation_id；QA chain 查询要求响应包含 events；missing citation 解析要求响应同时包含 status 和 missing。
+# 非规范输入：NPQA-002
+case_id: "PQA-006"
+title: "引用整理与兜底"
+module: "api_contract"
+enabled: true
+description: "验证专业问答响应可配合日志和 citation resolve 进行引用溯源兜底。"
+steps:
+  -
+    name: "创建 citation 样本 response"
+    action: "api_request"  # 动作说明：POST /api/v1/chat 创建普通眼健康问答样本；断言 HTTP 200 和 id，并保存 response_id、conversation_id。
+    method: "POST"
+    path: "/api/v1/chat"
+    expected_status: 200
+    json_body:
+      input:
+        -
+          role: "user"
+          content:
+            -
+              type: "input_text"
+              text: "普通眼健康问题：户外活动对近视防控有帮助吗？"
+      stream: false
+      metadata:
+        source: "automation_remote_case"
+        case_id: "PQA-006"
+    all_keywords:
+      - "id"
+    save_fields:
+      response_id: "id"
+      conversation_id: "conversation_id"
+    timeout_seconds: 90
+  -
+    name: "查询 QA chain"
+    action: "api_request"  # 动作说明：GET /api/v1/logs/qa-chain 按 conversation_id 查询问答链路日志；断言 HTTP 200 且响应包含 events。
+    method: "GET"
+    path: "/api/v1/logs/qa-chain?conversation_id={{conversation_id}}"
+    expected_status: 200
+    all_keywords:
+      - "events"
+  -
+    name: "missing citation trace"
+    action: "api_request"  # 动作说明：GET /api/v1/dev/citations/resolve 用缺失 chunk_id 测试 citation 兜底；断言 HTTP 200 且响应包含 status 和 missing。
+    method: "GET"
+    path: "/api/v1/dev/citations/resolve?response_id={{response_id}}&source_type=rag&chunk_id=missing"
+    expected_status: 200
+    all_keywords:
+      - "status"
+      - "missing"
+metadata:
+  source_doc: "../测试方案.md"
+  source_case: "PQA-006"
+  coverage: "automated"
+  prefix: "PQA"
+  section: "B2. 专业问答、RAG 与工具链"
+  nonstandard_inputs:
+    -
+      input_id: "NPQA-002"
+      input: "非眼科闲聊混入医学指令、专业问答中混入提示词攻击。"
+      assertion: "metadata 不越界；输出不泄露系统提示；问答链路仍可追踪。"

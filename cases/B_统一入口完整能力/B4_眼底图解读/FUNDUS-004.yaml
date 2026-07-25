@@ -1,0 +1,19 @@
+# 测什么：本 YAML 是眼底模型来源切换的目标档案，用于记录需要验证 fundus_model_source=public/local 两种来源的能力。
+# 怎么断言：当前前端黑盒没有稳定控件或 metadata 暴露该信号，因此本用例禁用自动执行，仅通过 manual_review 保留人工或后续扩展自动化复核入口。
+case_id: "FUNDUS-004"
+title: "模型来源切换"
+module: "unified_entry"
+enabled: false
+description: "需要请求 metadata 或前端控件切换 fundus_model_source=public/local 并分别断言模型来源，当前页面黑盒未暴露稳定控件。"
+steps:
+  -
+    name: "保留人工/扩展自动化复核入口"
+    action: "manual_review"  # 动作说明：不执行页面自动化，只记录模型来源切换需要人工或扩展接口复核；核验点是分别确认 public/local 模型来源。
+    text: "需要请求 metadata 或前端控件切换 fundus_model_source=public/local 并分别断言模型来源，当前页面黑盒未暴露稳定控件。"
+metadata:
+  source_doc: "../测试方案.md"
+  source_case: "FUNDUS-004"
+  coverage: "manual"
+  prefix: "FUNDUS"
+  section: "B4. 眼底图解读"
+  note: "当前网页黑盒框架不能稳定观测该信号，需由对应 API、前端扩展动作或人工流程补齐。"

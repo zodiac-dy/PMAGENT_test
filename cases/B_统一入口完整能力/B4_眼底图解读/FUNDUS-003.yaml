@@ -1,0 +1,33 @@
+# 测什么：本 YAML 测试基于眼底图的近视风险提示场景，问题聚焦病理性近视或近视相关风险。
+# 怎么断言：回复需要命中近视/风险/病理/黄斑/局限任一关键词，用于判断系统输出了风险提示或适用范围说明。
+case_id: "FUNDUS-003"
+title: "DeepMyopia 近视风险"
+module: "unified_entry"
+enabled: true
+description: "验证眼底图近视风险场景能输出近视、病理性近视或相关风险提示。"
+required_assets:
+  - "眼底图"
+steps:
+  -
+    name: "提交眼底近视风险问题"
+    action: "send_message"  # 动作说明：发送病理性近视或近视相关风险判断请求，并上传眼底图。
+    text: "请结合这张眼底图判断是否有病理性近视或近视相关风险。"
+    images:
+      - "眼底图"
+    timeout_seconds: 120
+  -
+    name: "检查风险输出"
+    action: "expect_report_matches"  # 断言方式：检查最近助手回复至少包含近视/风险/病理/黄斑/局限任一关键词。
+    any_keywords:
+      - "近视"
+      - "风险"
+      - "病理"
+      - "黄斑"
+      - "局限"
+    timeout_seconds: 30
+metadata:
+  source_doc: "../测试方案.md"
+  source_case: "FUNDUS-003"
+  coverage: "automated"
+  prefix: "FUNDUS"
+  section: "B4. 眼底图解读"

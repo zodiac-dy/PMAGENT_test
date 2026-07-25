@@ -1,0 +1,74 @@
+# 测什么：测量统一入口主觉验光结构化解读组件的单次请求时间，并在 10 个主觉验光请求同一时刻到达时观察瞬时响应。
+# 怎么断言：使用测试集中的主觉验光结构化文本，按 1 请求/1 并发和 10 请求/10 并发执行；响应必须为 HTTP 200，包含统一响应字段并命中主觉验光、BCVA、等效球镜等信号，成功率为 100%。
+case_id: "E1-006"
+title: "主觉验光单次与瞬时并发"
+module: "performance"
+enabled: true
+description: "测量主觉验光结构化解读组件的单次响应时间，并验证 10 个主觉验光请求瞬时到达时的基础承载能力。"
+required_assets:
+  - "主觉验光"
+steps:
+  -
+    name: "主觉验光单次基线：1 请求 1 并发"
+    # 动作说明：发送 1 份测试集主觉验光结构化数据，触发主觉验光路由和解读组件。
+    action: "api_load_test"
+    method: "POST"
+    path: "/api/v1/chat"
+    warmup_requests: 0
+    total_requests: 1
+    concurrency: 1
+    timeout_seconds: 180
+    json_body:
+      input:
+        -
+          role: "user"
+          content:
+            -
+              type: "input_text"
+              text: "{{主觉验光}}"
+      stream: false
+      metadata:
+        source: "automation_load_case"
+        case_id: "E1-006"
+        load_profile: "component_single_request"
+    expected_status: 200
+    all_keywords: ["id", "conversation_id", "output", "metadata"]
+    any_keywords: ["主觉验光", "BCVA", "最佳矫正视力", "等效球镜", "球镜"]
+    min_success_rate: 1.0
+    max_p95_seconds: 240.0
+  -
+    name: "主觉验光瞬时请求：10 请求 10 并发"
+    # 动作说明：10 份独立主觉验光结构化数据同时到达，观察主觉验光解读组件的瞬时响应。
+    action: "api_load_test"
+    method: "POST"
+    path: "/api/v1/chat"
+    warmup_requests: 0
+    total_requests: 10
+    concurrency: 10
+    timeout_seconds: 300
+    json_body:
+      input:
+        -
+          role: "user"
+          content:
+            -
+              type: "input_text"
+              text: "{{主觉验光}}"
+      stream: false
+      metadata:
+        source: "automation_load_case"
+        case_id: "E1-006"
+        load_profile: "component_instant_10"
+    expected_status: 200
+    all_keywords: ["id", "conversation_id", "output", "metadata"]
+    any_keywords: ["主觉验光", "BCVA", "最佳矫正视力", "等效球镜", "球镜"]
+    min_success_rate: 1.0
+    max_p95_seconds: 420.0
+metadata:
+  source_doc: "../测试方案.md"
+  source_case: "E1-006"
+  coverage: "automated"
+  prefix: "E1"
+  section: "E1. 单组件瞬时请求"
+  load_profile: "subjective_refraction_single_and_instant_10"
+  bottleneck_dimension: "主觉验光路由 + 主觉验光解读组件"

@@ -1,0 +1,48 @@
+# 测什么：AI 诊室鲁棒性，确认错误 session 的 state 查询和 stream 提交会返回稳定 error envelope。
+# 怎么断言：错误 state 断言 404；错误 stream 允许 HTTP 200 SSE error 或 404 JSON error，并检查 error/session_not_found。
+# 非规范输入：NCM-003
+case_id: "CM-004"
+title: "诊室鲁棒性"
+module: "api_contract"
+enabled: true
+description: "验证错误 session、SSE 错误或重复提交等异常后仍返回稳定错误并可恢复查询。"
+steps:
+  -
+    name: "错误 session state"
+    action: "api_request"
+    # 动作说明：使用不存在的 sess_missing 调用 clinic state 查询接口，模拟已删除或无效 session 的状态读取。
+    method: "GET"
+    path: "/api/v1/chat/clinic/state?session_id=sess_missing"
+    # 断言说明：断言接口返回 HTTP 404，响应体包含 error 关键字，确认无效 session 以稳定错误格式返回。
+    expected_status: 404
+    all_keywords:
+      - "error"
+  -
+    name: "错误 session stream"
+    action: "api_request"
+    # 动作说明：使用不存在的 sess_missing 向 clinic stream 接口发送“测试”，模拟无效 session 下继续聊天。
+    method: "POST"
+    path: "/api/v1/chat/clinic/stream"
+    # 断言说明：流式入口可能以 HTTP 200 承载 SSE error，也可能直接返回 404；两者都需包含稳定错误信号。
+    expected_statuses:
+      - 200
+      - 404
+    json_body:
+      session_id: "sess_missing"
+      message:
+        text: "测试"
+        images: []
+    all_keywords:
+      - "error"
+      - "session_not_found"
+metadata:
+  source_doc: "../测试方案.md"
+  source_case: "CM-004"
+  coverage: "automated"
+  prefix: "CM"
+  section: "C2. AI 诊室材料、报告与历史"
+  nonstandard_inputs:
+    -
+      input_id: "NCM-003"
+      input: "SSE 错误、已删除 conversation、重复删除、本轮外 ID。"
+      assertion: "返回 404/400、SSE error 或 deleted=false；自动化只删除本轮保存 ID。"

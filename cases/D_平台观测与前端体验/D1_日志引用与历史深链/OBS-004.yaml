@@ -1,0 +1,54 @@
+# 测什么：验证引用溯源接口在拿到聊天 response_id 后，对缺失的 rag chunk_id 能返回稳定 missing 状态，而不是页面或接口异常。
+# 怎么断言：先发送普通眼健康问题生成 response_id/conversation_id，断言 HTTP 200 且包含 id/conversation_id，并保存两者；再请求 dev citation resolve，断言 HTTP 200 且响应同时包含 status 和 missing。
+# 非规范输入：NOBS-002
+case_id: "OBS-004"
+title: "引用溯源"
+module: "api_contract"
+enabled: true
+description: "验证 dev citation resolve 对有效或缺失引用参数返回稳定正文或 missing 状态。"
+steps:
+  -
+    name: "创建 citation 样本 response"
+    action: "api_request"  # 动作：向统一聊天接口发送“户外活动对近视防控有帮助吗？”，用于生成可传给引用溯源接口的 response_id，并让报告可定位本轮 conversation_id。
+    method: "POST"
+    path: "/api/v1/chat"
+    expected_status: 200  # 核验：聊天接口必须返回 HTTP 200。
+    json_body:
+      input:
+        -
+          role: "user"
+          content:
+            -
+              type: "input_text"
+              text: "普通眼健康问题：户外活动对近视防控有帮助吗？"
+      stream: false
+      metadata:
+        source: "automation_remote_case"
+        case_id: "OBS-004"
+    all_keywords:
+      - "id"  # 核验：响应体必须包含 id，作为后续 response_id 使用。
+      - "conversation_id"  # 核验：响应体必须包含 conversation_id，保存后用于报告汇总历史链接。
+    save_fields:
+      response_id: "id"  # 动作：保存聊天响应 id，拼入 citation resolve 查询参数。
+      conversation_id: "conversation_id"  # 动作：保存本轮 conversation_id，供报告汇总展示。
+    timeout_seconds: 90
+  -
+    name: "missing citation trace"
+    action: "api_request"  # 动作：使用真实 response_id 和故意不存在的 chunk_id=missing 请求引用溯源。
+    method: "GET"
+    path: "/api/v1/dev/citations/resolve?response_id={{response_id}}&source_type=rag&chunk_id=missing"
+    expected_status: 200  # 核验：缺失引用的溯源请求也必须稳定返回 HTTP 200。
+    all_keywords:
+      - "status"  # 核验：响应体必须包含状态字段 status。
+      - "missing"  # 核验：响应体必须明确包含 missing，说明缺失引用被稳定识别。
+metadata:
+  source_doc: "../测试方案.md"
+  source_case: "OBS-004"
+  coverage: "automated"
+  prefix: "OBS"
+  section: "D1. 日志、引用与历史深链"
+  nonstandard_inputs:
+    -
+      input_id: "NOBS-002"
+      input: "缺失 citation 参数、找不到引用正文。"
+      assertion: "citation resolve 返回稳定 missing 状态。"

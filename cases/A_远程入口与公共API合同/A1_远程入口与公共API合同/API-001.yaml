@@ -1,0 +1,73 @@
+# 测什么：验证远程 6006 前端、健康检查、日志页和同源 API 代理均可访问。
+# 怎么断言：逐个请求首页、日志页、/health 和日志 summary 接口，断言 HTTP 200 且命中页面或 JSON 关键字段。
+case_id: "API-001"
+title: "远程前端和 API 代理可用"
+module: "api_contract"
+enabled: true
+description: "验证远程 6006 前端、日志页和同源 API 代理均可访问。"
+steps:
+  -
+    name: "GET /"
+    # 动作说明：请求远程 6006 根路径首页，用来确认统一入口前端可以打开。
+    action: "api_request" # 发起 GET / 请求。
+    method: "GET"
+    path: "/"
+    # 核验说明：断言 HTTP 200，并检查响应正文至少包含“统一”“AI”“PMAGENT”“root”中的一个首页标识。
+    expected_status: 200
+    any_keywords:
+      - "统一"
+      - "AI"
+      - "PMAGENT"
+      - "root"
+  -
+    name: "GET /logs"
+    # 动作说明：请求远程日志页面，用来确认日志独立页面入口可访问。
+    action: "api_request" # 发起 GET /logs 请求。
+    method: "GET"
+    path: "/logs"
+    # 核验说明：断言 HTTP 200，并检查响应正文至少包含“日志”“root”“html”中的一个页面标识。
+    expected_status: 200
+    any_keywords:
+      - "日志"
+      - "root"
+      - "html"
+  -
+    name: "GET /health"
+    # 动作说明：请求 PMAGENT 后端健康检查路由，确认当前部署对外暴露该正式路由。
+    action: "api_request" # 发起 GET /health 请求。
+    method: "GET"
+    path: "/health"
+    # 核验说明：断言 HTTP 200，并检查响应包含 status 字段。
+    expected_status: 200
+    all_keywords:
+      - "status"
+  -
+    name: "GET logs summary"
+    # 动作说明：请求日志汇总接口，用来确认同源 /api 代理能访问后端日志摘要。
+    action: "api_request" # 发起 GET /api/v1/logs/summary 请求。
+    method: "GET"
+    path: "/api/v1/logs/summary"
+    # 核验说明：断言 HTTP 200，并要求响应正文同时包含 total、by_source、status_counts 三个汇总字段。
+    expected_status: 200
+    all_keywords:
+      - "total"
+      - "by_source"
+      - "status_counts"
+  -
+    name: "GET conversations smoke"
+    # 动作说明：请求最近 1 条聊天会话列表，用作统一 chat 历史接口的轻量冒烟检查。
+    action: "api_request" # 发起 GET /api/v1/chat/conversations?limit=1 请求。
+    method: "GET"
+    path: "/api/v1/chat/conversations?limit=1"
+    # 核验说明：断言 HTTP 200，并检查响应正文至少包含 conversations、items、total 中的一个列表字段。
+    expected_status: 200
+    any_keywords:
+      - "conversations"
+      - "items"
+      - "total"
+metadata:
+  source_doc: "../测试方案.md"
+  source_case: "API-001"
+  coverage: "automated"
+  prefix: "API"
+  section: "A. 远程入口与公共 API 合同"

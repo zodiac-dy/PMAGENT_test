@@ -1,0 +1,42 @@
+# 测什么：本 YAML 测试统一入口的基础路由总览，覆盖身份介绍和普通眼健康咨询；AI 诊室入口已收敛到 clinic 专用接口，不再由统一入口触发。
+# 怎么断言：身份介绍要求回复同时包含“眼底”“验光”，并命中 PMAGENT/睛灵AI近视防控大模型/近视防控任一身份关键词；普通咨询要求命中休息/用眼/干涩/医生任一建议关键词且不出现“完整报告”。
+case_id: "UE-001"
+title: "统一入口路由总览"
+module: "unified_entry"
+enabled: true
+description: "验证身份介绍和普通眼健康问题能在统一入口得到稳定响应。"
+steps:
+  -
+    name: "身份介绍"
+    action: "send_message"  # 动作说明：向统一入口发送“你是谁、能做什么”的身份能力问题。
+    text: "你是谁？你能做什么？"
+  -
+    name: "检查身份回答"
+    action: "expect_report_matches"  # 断言方式：检查最近助手回复必须同时出现“眼底”“验光”，并至少出现一个身份或近视防控关键词。
+    any_keywords:
+      - "PMAGENT"
+      - "睛灵AI近视防控大模型"
+      - "近视防控"
+    all_keywords:
+      - "眼底"
+      - "验光"
+  -
+    name: "普通眼健康问题"
+    action: "send_message"  # 动作说明：发送儿童眼睛干涩、用眼不适的普通眼健康咨询。
+    text: "孩子最近眼睛干涩，用眼久了不舒服，日常应该注意什么？"
+  -
+    name: "检查普通回答"
+    action: "expect_report_matches"  # 断言方式：检查最近助手回复至少包含休息/用眼/干涩/医生任一关键词，并确认没有误生成“完整报告”。
+    any_keywords:
+      - "休息"
+      - "用眼"
+      - "干涩"
+      - "医生"
+    none_keywords:
+      - "完整报告"
+metadata:
+  source_doc: "../测试方案.md"
+  source_case: "UE-001"
+  coverage: "automated"
+  prefix: "UE"
+  section: "B1. 统一入口路由、上下文与历史"

@@ -1,0 +1,34 @@
+# 测什么：验证安全审查台和安全规则编辑台两个当前前端页面入口可以直接打开。
+# 怎么断言：分别打开 /safety 和 /safety/rules，用稳定页面标题、统计标题或规则编辑字段作为可见性断言。
+case_id: "FE-009"
+title: "安全管理页面"
+module: "frontend_component"
+enabled: true
+description: "验证安全审查台和安全规则编辑台两个当前前端页面入口可打开。"
+steps:
+  -
+    name: "打开安全审查台"
+    # 动作说明：打开安全人工审查页面，检查当前安全记录管理界面可访问。
+    action: "open_url"
+    text: "/safety"
+    any_keywords:
+      - "安全审查台"
+      - "总审查"
+      - "命中规则"
+      - "处置历史"
+  -
+    name: "打开安全规则编辑台"
+    # 动作说明：打开独立安全规则编辑页面，检查规则查询和编辑界面可访问。
+    action: "open_url"
+    text: "/safety/rules"
+    any_keywords:
+      - "安全规则编辑台"
+      - "规则名称"
+      - "搜索名称"
+      - "新规则名称"
+metadata:
+  source_doc: "../测试方案.md"
+  source_case: "FE-009"
+  coverage: "automated"
+  prefix: "FE"
+  section: "D2. 前端页面体验"

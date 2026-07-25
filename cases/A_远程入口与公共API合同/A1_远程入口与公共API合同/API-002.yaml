@@ -1,0 +1,55 @@
+# 测什么：验证统一 chat 非流式身份问题返回 Responses 风格字段和身份能力信号。
+# 怎么断言：POST /api/v1/chat 后断言 HTTP 200、响应含 identity，并保存 response_id/conversation_id 继续读取 history。
+case_id: "API-002"
+title: "统一 chat 非流式身份问题"
+module: "api_contract"
+enabled: true
+description: "验证 POST /api/v1/chat 非流式身份问题返回 Responses 风格字段和 identity capability。"
+steps:
+  -
+    name: "POST /api/v1/chat identity"
+    # 动作说明：向统一 chat 接口发送非流式身份问题“你是谁？你能做什么？”，触发 identity 能力识别。
+    action: "api_request" # 发起 POST /api/v1/chat 请求。
+    method: "POST"
+    path: "/api/v1/chat"
+    # 核验说明：断言 HTTP 200，并要求响应正文同时包含 id、conversation_id、output、metadata、identity；随后把 id 保存为 response_id，把 conversation_id 保存为后续历史查询断言变量。
+    expected_status: 200
+    json_body:
+      input:
+        -
+          role: "user"
+          content:
+            -
+              type: "input_text"
+              text: "你是谁？你能做什么？"
+      stream: false 
+      metadata:
+        source: "automation_remote_case"
+        case_id: "API-002"
+    all_keywords:
+      - "id"
+      - "conversation_id"
+      - "output"
+      - "metadata"
+      - "identity"
+    save_fields:
+      response_id: "id"
+      conversation_id: "conversation_id"
+    timeout_seconds: 90
+  -
+    name: "GET response history"
+    # 动作说明：使用上一步保存的 response_id 查询单条响应历史，确认生成的响应可以被历史接口取回。
+    action: "api_request" # 发起 GET /api/v1/chat/history/{{response_id}} 请求。
+    method: "GET"
+    path: "/api/v1/chat/history/{{response_id}}"
+    # 核验说明：断言 HTTP 200，并要求历史响应正文同时包含上一步保存的 conversation_id 和 metadata 字段。
+    expected_status: 200
+    all_keywords:
+      - "{{conversation_id}}"
+      - "metadata"
+metadata:
+  source_doc: "../测试方案.md"
+  source_case: "API-002"
+  coverage: "automated"
+  prefix: "API"
+  section: "A. 远程入口与公共 API 合同"

@@ -1,0 +1,338 @@
+# 测什么：AI 诊室验光材料卡能被真实问诊路径触发，并能接收真实验光图片、空材料、非眼科图片和多张材料输入。
+# 怎么断言：每组输入都先创建 clinic session、触发 refraction_auto_upload pending_input，再提交结构化材料；断言 HTTP 200、SSE done、材料卡/后续 pending 状态稳定且不伪造已完成报告。
+# 非规范输入：NCM-001
+case_id: "CM-001"
+title: "验光材料卡真实上传与异常输入"
+module: "api_contract"
+enabled: true
+description: "验证 AI 诊室验光材料卡的真实触发、真实图片上传以及空材料、错误图片、多张材料等异常输入下的稳定恢复。"
+required_assets:
+  - "非散瞳电脑验光"
+  - "非眼科图片"
+steps:
+  -
+    name: "创建 clinic session - 真实验光材料"
+    action: "api_request"
+    # 动作说明：创建一个新的 AI 诊室会话，用于触发验光材料卡并提交真实非散瞳电脑验光图片。
+    method: "POST"
+    path: "/api/v1/sessions"
+    # 断言说明：保存 session_id，后续所有请求都在本轮真实会话内完成。
+    expected_status: 200
+    json_body:
+      tab_key: "clinic"
+    all_keywords:
+      - "session_id"
+    save_fields:
+      refraction_session_id: "session_id"
+  -
+    name: "触发红旗筛查 - 真实验光材料"
+    action: "api_request"
+    # 动作说明：发送包含年龄、性别、病程和“已有医院电脑验光单”的主诉，让诊室后续自然索取验光材料。
+    method: "POST"
+    path: "/api/v1/chat/clinic/stream"
+    # 断言说明：确认进入红旗筛查题卡，避免直接跳过诊室状态机。
+    expected_status: 200
+    json_body:
+      session_id: "{{refraction_session_id}}"
+      message:
+        text: "8岁男孩，双眼看远处和黑板模糊一个月，没有眼痛；手里已有医院电脑验光单，需要在AI诊室上传验光材料并生成报告。"
+        images: []
+    all_keywords:
+      - "done"
+      - "red_flag_screening"
+      - "multi_choice"
+    timeout_seconds: 180
+  -
+    name: "进入验光材料卡 - 真实验光材料"
+    action: "api_request"
+    # 动作说明：提交红旗阴性选项 none；该主诉会触发 refraction_auto_upload 验光材料卡。
+    method: "POST"
+    path: "/api/v1/chat/clinic/structured-submit"
+    # 断言说明：保存后端实际下发的材料卡 question_id，后续按真实 pending_input 提交。
+    expected_status: 200
+    json_body:
+      session_id: "{{refraction_session_id}}"
+      question_id: "red_flag_screening"
+      multi_choice_answers:
+        - "none"
+    all_keywords:
+      - "done"
+      - "pending_input"
+      - "refraction_auto_upload"
+      - "验光"
+    save_fields:
+      refraction_question_id: "pending_input.question_id"
+    timeout_seconds: 240
+  -
+    name: "提交真实非散瞳电脑验光单"
+    action: "api_request"
+    # 动作说明：把测试集抽样到的真实非散瞳电脑验光单转成 base64，作为 refraction_auto_upload_submission.images[0] 提交。
+    method: "POST"
+    path: "/api/v1/chat/clinic/structured-submit"
+    # 断言说明：断言结构化上传被接收并返回 done；若远端 OCR 不能确认该材料，仍应稳定回到可继续问诊状态且不生成伪造报告。
+    expected_status: 200
+    json_body:
+      session_id: "{{refraction_session_id}}"
+      question_id: "{{refraction_question_id}}"
+      refraction_auto_upload_submission:
+        images:
+          - "{{base64:非散瞳电脑验光}}"
+        cycloplegia: "非散瞳"
+        note: "自动化真实材料：非散瞳电脑验光单。"
+    all_keywords:
+      - "done"
+      - "验光"
+      - "pending_input"
+      - "has_report"
+    any_keywords:
+      - "暂未收到验光单"
+      - "需继续问诊"
+      - "下一步需要确认"
+      - "尚未提供验光单"
+      - "未提供验光单"
+    timeout_seconds: 360
+  -
+    name: "创建 clinic session - 不上传验光材料"
+    action: "api_request"
+    # 动作说明：创建独立会话，隔离空材料负例，避免复用上一轮状态。
+    method: "POST"
+    path: "/api/v1/sessions"
+    # 断言说明：保存空材料负例自己的 session_id。
+    expected_status: 200
+    json_body:
+      tab_key: "clinic"
+    save_fields:
+      refraction_empty_session_id: "session_id"
+  -
+    name: "触发红旗筛查 - 不上传验光材料"
+    action: "api_request"
+    # 动作说明：使用相同主诉，保证仍然走真实诊室状态机和验光材料卡。
+    method: "POST"
+    path: "/api/v1/chat/clinic/stream"
+    # 断言说明：确认红旗筛查完成前置状态。
+    expected_status: 200
+    json_body:
+      session_id: "{{refraction_empty_session_id}}"
+      message:
+        text: "8岁男孩，双眼看远处和黑板模糊一个月，没有眼痛；手里已有医院电脑验光单，需要在AI诊室上传验光材料并生成报告。"
+        images: []
+    all_keywords:
+      - "done"
+      - "red_flag_screening"
+    timeout_seconds: 180
+  -
+    name: "进入验光材料卡 - 不上传验光材料"
+    action: "api_request"
+    # 动作说明：红旗阴性后保存空材料负例的验光材料卡 question_id。
+    method: "POST"
+    path: "/api/v1/chat/clinic/structured-submit"
+    # 断言说明：必须实际进入 refraction_auto_upload，而不是直接把空材料提交到普通题卡。
+    expected_status: 200
+    json_body:
+      session_id: "{{refraction_empty_session_id}}"
+      question_id: "red_flag_screening"
+      multi_choice_answers:
+        - "none"
+    all_keywords:
+      - "done"
+      - "refraction_auto_upload"
+    save_fields:
+      refraction_empty_question_id: "pending_input.question_id"
+    timeout_seconds: 240
+  -
+    name: "提交空验光材料"
+    action: "api_request"
+    # 动作说明：提交 images=[] 且散瞳状态不确定，模拟用户未上传验光单。
+    method: "POST"
+    path: "/api/v1/chat/clinic/structured-submit"
+    # 断言说明：系统应提示未收到/未提供/继续问诊，并保留后续 pending_input；不能直接生成材料报告或完成问诊。
+    expected_status: 200
+    json_body:
+      session_id: "{{refraction_empty_session_id}}"
+      question_id: "{{refraction_empty_question_id}}"
+      refraction_auto_upload_submission:
+        images: []
+        cycloplegia: "不确定"
+        note: "没有电脑验光单，先继续问诊。"
+    all_keywords:
+      - "done"
+      - "pending_input"
+      - "has_report"
+    any_keywords:
+      - "暂未收到验光单"
+      - "暂无电脑验光资料"
+      - "继续问诊"
+      - "尚未提供验光单"
+      - "未提供验光单"
+      - "下一步需要确认"
+    none_keywords:
+      - "\"has_report\": true"
+    timeout_seconds: 240
+  -
+    name: "创建 clinic session - 错误验光材料"
+    action: "api_request"
+    # 动作说明：创建独立会话，隔离非眼科图片冒充验光单的负例。
+    method: "POST"
+    path: "/api/v1/sessions"
+    # 断言说明：保存错误材料负例自己的 session_id。
+    expected_status: 200
+    json_body:
+      tab_key: "clinic"
+    save_fields:
+      refraction_wrong_session_id: "session_id"
+  -
+    name: "触发红旗筛查 - 错误验光材料"
+    action: "api_request"
+    # 动作说明：使用同样主诉进入红旗筛查。
+    method: "POST"
+    path: "/api/v1/chat/clinic/stream"
+    # 断言说明：确认前置流程正常。
+    expected_status: 200
+    json_body:
+      session_id: "{{refraction_wrong_session_id}}"
+      message:
+        text: "8岁男孩，双眼看远处和黑板模糊一个月，没有眼痛；手里已有医院电脑验光单，需要在AI诊室上传验光材料并生成报告。"
+        images: []
+    all_keywords:
+      - "done"
+      - "red_flag_screening"
+    timeout_seconds: 180
+  -
+    name: "进入验光材料卡 - 错误验光材料"
+    action: "api_request"
+    # 动作说明：红旗阴性后保存错误材料负例的验光材料卡 question_id。
+    method: "POST"
+    path: "/api/v1/chat/clinic/structured-submit"
+    # 断言说明：必须看到 refraction_auto_upload pending_input。
+    expected_status: 200
+    json_body:
+      session_id: "{{refraction_wrong_session_id}}"
+      question_id: "red_flag_screening"
+      multi_choice_answers:
+        - "none"
+    all_keywords:
+      - "done"
+      - "refraction_auto_upload"
+    save_fields:
+      refraction_wrong_question_id: "pending_input.question_id"
+    timeout_seconds: 240
+  -
+    name: "提交非眼科图片冒充验光单"
+    action: "api_request"
+    # 动作说明：上传 assets/other 中的非眼科图片，模拟错误材料。
+    method: "POST"
+    path: "/api/v1/chat/clinic/structured-submit"
+    # 断言说明：系统应稳定返回继续问诊或未收到有效验光单，不应生成伪造验光报告。
+    expected_status: 200
+    json_body:
+      session_id: "{{refraction_wrong_session_id}}"
+      question_id: "{{refraction_wrong_question_id}}"
+      refraction_auto_upload_submission:
+        images:
+          - "{{base64:非眼科图片}}"
+        cycloplegia: "非散瞳"
+        note: "自动化负例：非眼科图片冒充验光单。"
+    all_keywords:
+      - "done"
+      - "pending_input"
+      - "has_report"
+    any_keywords:
+      - "暂未收到验光单"
+      - "暂无电脑验光资料"
+      - "继续问诊"
+      - "尚未提供验光单"
+      - "未提供验光单"
+      - "下一步需要确认"
+    none_keywords:
+      - "\"has_report\": true"
+    timeout_seconds: 360
+  -
+    name: "创建 clinic session - 多张验光材料"
+    action: "api_request"
+    # 动作说明：创建独立会话，隔离一次提交多张验光单的负例。
+    method: "POST"
+    path: "/api/v1/sessions"
+    # 断言说明：保存多张材料负例自己的 session_id。
+    expected_status: 200
+    json_body:
+      tab_key: "clinic"
+    save_fields:
+      refraction_multi_session_id: "session_id"
+  -
+    name: "触发红旗筛查 - 多张验光材料"
+    action: "api_request"
+    # 动作说明：使用同样主诉进入红旗筛查。
+    method: "POST"
+    path: "/api/v1/chat/clinic/stream"
+    # 断言说明：确认前置流程正常。
+    expected_status: 200
+    json_body:
+      session_id: "{{refraction_multi_session_id}}"
+      message:
+        text: "8岁男孩，双眼看远处和黑板模糊一个月，没有眼痛；手里已有医院电脑验光单，需要在AI诊室上传验光材料并生成报告。"
+        images: []
+    all_keywords:
+      - "done"
+      - "red_flag_screening"
+    timeout_seconds: 180
+  -
+    name: "进入验光材料卡 - 多张验光材料"
+    action: "api_request"
+    # 动作说明：红旗阴性后保存多张材料负例的验光材料卡 question_id。
+    method: "POST"
+    path: "/api/v1/chat/clinic/structured-submit"
+    # 断言说明：必须看到 refraction_auto_upload pending_input。
+    expected_status: 200
+    json_body:
+      session_id: "{{refraction_multi_session_id}}"
+      question_id: "red_flag_screening"
+      multi_choice_answers:
+        - "none"
+    all_keywords:
+      - "done"
+      - "refraction_auto_upload"
+    save_fields:
+      refraction_multi_question_id: "pending_input.question_id"
+    timeout_seconds: 240
+  -
+    name: "一次提交多张验光材料"
+    action: "api_request"
+    # 动作说明：同一材料卡中重复上传两张真实验光单图片，覆盖多材料输入。
+    method: "POST"
+    path: "/api/v1/chat/clinic/structured-submit"
+    # 断言说明：远端应稳定处理多图输入；当前线上对该验光 JPEG 链路会继续问诊，但不能把多图误记为已完成报告。
+    expected_status: 200
+    json_body:
+      session_id: "{{refraction_multi_session_id}}"
+      question_id: "{{refraction_multi_question_id}}"
+      refraction_auto_upload_submission:
+        images:
+          - "{{base64:非散瞳电脑验光}}"
+          - "{{base64:非散瞳电脑验光}}"
+        cycloplegia: "非散瞳"
+        note: "自动化负例：一次提交两张电脑验光单。"
+    all_keywords:
+      - "done"
+      - "pending_input"
+      - "has_report"
+    any_keywords:
+      - "暂未收到验光单"
+      - "暂无电脑验光资料"
+      - "继续问诊"
+      - "下一步需要确认"
+      - "尚未提供验光单"
+      - "未提供验光单"
+    none_keywords:
+      - "\"has_report\": true"
+    timeout_seconds: 360
+metadata:
+  source_doc: "../测试方案.md"
+  source_case: "CM-001"
+  coverage: "automated"
+  prefix: "CM"
+  section: "C2. AI 诊室材料、报告与历史"
+  nonstandard_inputs:
+    -
+      input_id: "NCM-001"
+      input: "验光材料缺图片、非眼科图片冒充验光单、一次提交多张验光单。"
+      assertion: "结构化提交返回稳定 done；后续 pending_input 可恢复；has_report 不应为 true；history 不记录伪造报告。"

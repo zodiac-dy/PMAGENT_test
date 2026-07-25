@@ -1,0 +1,44 @@
+# 测什么：验证统一 chat 的 stream=true 流式输出返回 Responses 风格 SSE 事件序列。
+# 怎么断言：POST /api/v1/chat 后断言 HTTP 200，检查 SSE 正文包含 response 和 done 等稳定事件信号，并保存流式首个 response 里的 conversation_id。
+case_id: "API-003"
+title: "统一 chat 流式输出"
+module: "api_contract"
+enabled: true
+description: "验证 POST /api/v1/chat stream=true 返回 Responses 风格 SSE 事件序列。"
+steps:
+  -
+    name: "POST /api/v1/chat stream"
+    # 动作说明：向统一 chat 接口发送 stream=true 的普通眼健康问题，触发流式回答。
+    action: "api_request" # 发起 POST /api/v1/chat 请求。
+    method: "POST"
+    path: "/api/v1/chat"
+    # 核验说明：断言 HTTP 200；用 all_keywords 检查响应流同时出现 response.created、response.completed 和 conversation_id，用 any_keywords 检查至少出现文本增量或推理增量事件；保存 response.conversation_id 供报告汇总展示。
+    expected_status: 200
+    json_body:
+      input:
+        -
+          role: "user"
+          content:
+            -
+              type: "input_text"
+              text: "普通眼健康问题：孩子最近眼干怎么办？"
+      stream: true
+      metadata:
+        source: "automation_remote_case"
+        case_id: "API-003"
+    all_keywords:
+      - "response.created"
+      - "response.completed"
+      - "conversation_id"
+    any_keywords:
+      - "response.output_text.delta"
+      - "response.reasoning_text.delta"
+    save_fields:
+      conversation_id: "response.conversation_id"
+    timeout_seconds: 90
+metadata:
+  source_doc: "../测试方案.md"
+  source_case: "API-003"
+  coverage: "automated"
+  prefix: "API"
+  section: "A. 远程入口与公共 API 合同"

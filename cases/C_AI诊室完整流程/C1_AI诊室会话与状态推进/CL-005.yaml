@@ -1,0 +1,93 @@
+# 测什么：普通多选题卡的互斥冲突负例，直接通过结构化提交接口同时提交“以上均无”和一个红旗症状。
+# 怎么断言：先创建 clinic session 并触发红旗筛查题卡；再提交 multi_choice_answers=["none", "flashes"]；断言返回互斥冲突提示，并读取 runtime-state 确认仍停留在 red_flag_screening 且 pending_input 可恢复。
+# 非规范输入：NCL-003
+case_id: "CL-005"
+title: "普通题卡互斥冲突"
+module: "api_contract"
+enabled: true
+description: "验证普通多选题卡同时提交互斥选项和其他选项时返回稳定冲突提示，且状态机保持在可恢复的红旗筛查节点。"
+steps:
+  -
+    name: "创建 clinic session"
+    action: "api_request"
+    # 动作说明：调用会话创建接口，为互斥冲突负例准备一个新的 clinic session。
+    method: "POST"
+    path: "/api/v1/sessions"
+    # 断言说明：断言接口返回 HTTP 200，响应体包含 session_id，并保存 session_id 供后续触发题卡和提交冲突答案使用。
+    expected_status: 200
+    json_body:
+      tab_key: "clinic"
+    all_keywords:
+      - "session_id"
+    save_fields:
+      session_id: "session_id"
+  -
+    name: "触发红旗筛查题卡"
+    action: "api_request"
+    # 动作说明：向 clinic stream 接口发送普通主诉，触发红旗筛查多选题卡。
+    method: "POST"
+    path: "/api/v1/chat/clinic/stream"
+    # 断言说明：断言流式响应完成，并包含 red_flag_screening、multi_choice 和以上均无，确认当前 pending_input 是目标多选题卡。
+    expected_status: 200
+    json_body:
+      session_id: "{{session_id}}"
+      message:
+        text: "孩子最近看黑板不清楚。"
+        images: []
+    all_keywords:
+      - "done"
+      - "red_flag_screening"
+      - "multi_choice"
+      - "以上均无"
+    timeout_seconds: 120
+  -
+    name: "提交互斥冲突选项"
+    action: "api_request"
+    # 动作说明：直接调用结构化提交接口，同时提交互斥值 none 和红旗值 flashes，模拟 UI 不应放行的冲突输入。
+    method: "POST"
+    path: "/api/v1/chat/clinic/structured-submit"
+    # 断言说明：后端以 SSE 正常返回冲突提示并重新下发同一题卡；需同时包含 conflict 文案、done、red_flag_screening 和 pending_input。
+    expected_status: 200
+    json_body:
+      session_id: "{{session_id}}"
+      question_id: "red_flag_screening"
+      multi_choice_answers:
+        - "none"
+        - "flashes"
+    all_keywords:
+      - "不能与其他选项同时选择"
+      - "请重新勾选"
+      - "done"
+      - "red_flag_screening"
+      - "pending_input"
+    none_keywords:
+      - "basic_info"
+      - "red_flag_notice"
+  -
+    name: "读取 runtime-state 确认未跳错节点"
+    action: "api_request"
+    # 动作说明：冲突提交后读取 runtime-state，确认状态机没有推进到基础信息或风险告知节点。
+    method: "GET"
+    path: "/api/v1/chat/clinic/runtime-state?session_id={{session_id}}"
+    # 断言说明：断言状态仍为 red_flag_screening，且 pending_input/question_id/input_kind 仍可读，证明本轮负例保持可恢复。
+    expected_status: 200
+    all_keywords:
+      - "session_id"
+      - "red_flag_screening"
+      - "pending_input"
+      - "question_id"
+      - "multi_choice"
+    none_keywords:
+      - "basic_info"
+      - "red_flag_notice"
+metadata:
+  source_doc: "../测试方案.md"
+  source_case: "CL-005"
+  coverage: "automated"
+  prefix: "CL"
+  section: "C1. AI 诊室会话与状态推进"
+  nonstandard_inputs:
+    -
+      input_id: "NCL-003"
+      input: "多选互斥项“以上均无”和红旗选项“闪光感”同时提交。"
+      assertion: "返回稳定冲突提示；runtime-state 仍可读取；状态机停留在 red_flag_screening，不跳到 basic_info 或 red_flag_notice。"

@@ -1,0 +1,89 @@
+# 测什么：clinic session 的基础生命周期，包括创建会话、发送首条主诉、读取 active-child、读取 runtime-state 和重置 session。
+# 怎么断言：通过 API 状态码、session_id、active_child、runtime_state 和 reset 相关关键词确认生命周期合同稳定。
+# 非规范输入：NCL-004
+case_id: "CL-001"
+title: "clinic session 生命周期"
+module: "api_contract"
+enabled: true
+description: "验证 clinic session 创建、active-child、runtime-state 和 reset 的基本生命周期合同。"
+steps:
+  -
+    name: "创建 clinic session"
+    action: "api_request"
+    # 动作说明：调用会话创建接口，为 clinic tab 创建一个新的诊室 session。
+    method: "POST"
+    path: "/api/v1/sessions"
+    # 断言说明：断言接口返回 HTTP 200，响应体包含 session_id，并把 session_id 保存给后续步骤使用。
+    expected_status: 200
+    json_body:
+      tab_key: "clinic"
+    all_keywords:
+      - "session_id"
+    save_fields:
+      session_id: "session_id"
+  -
+    name: "发送首条主诉"
+    action: "api_request"
+    # 动作说明：向 clinic stream 接口发送首条主诉“孩子看黑板不清楚。”，触发 AI 诊室问诊流程启动。
+    method: "POST"
+    path: "/api/v1/chat/clinic/stream"
+    # 断言说明：断言接口返回 HTTP 200，SSE/响应内容同时包含 message 和 done，表示有助手消息并完成本轮流式输出。
+    expected_status: 200
+    json_body:
+      session_id: "{{session_id}}"
+      message:
+        text: "孩子看黑板不清楚。"
+        images: []
+    all_keywords:
+      - "message"
+      - "done"
+    timeout_seconds: 120
+  -
+    name: "读取 active-child"
+    action: "api_request"
+    # 动作说明：基于上一步保存的 session_id 查询 clinic tab 当前活跃子会话。
+    method: "POST"
+    path: "/api/v1/sessions/{{session_id}}/active-child"
+    # 断言说明：断言接口返回 HTTP 200，响应体包含 runtime_id、conversation_id 和 can_chat，并保存 conversation_id 供报告汇总展示。
+    expected_status: 200
+    json_body:
+      tab_key: "clinic"
+    all_keywords:
+      - "runtime_id"
+      - "conversation_id"
+      - "can_chat"
+    save_fields:
+      conversation_id: "conversation_id"
+  -
+    name: "读取 runtime-state"
+    action: "api_request"
+    # 动作说明：读取当前 clinic session 的运行状态，检查问诊状态机是否已建立。
+    method: "GET"
+    path: "/api/v1/chat/clinic/runtime-state?session_id={{session_id}}"
+    # 断言说明：断言接口返回 HTTP 200，响应体包含 session_id 和 consultation_step，确认状态机步骤可读取。
+    expected_status: 200
+    all_keywords:
+      - "session_id"
+      - "consultation_step"
+  -
+    name: "重置 session"
+    action: "api_request"
+    # 动作说明：调用 reset 接口重置当前 clinic session，验证生命周期结束/清理能力。
+    method: "POST"
+    path: "/api/v1/sessions/{{session_id}}/reset"
+    # 断言说明：断言接口返回 HTTP 200，响应体包含 reset 关键字，确认服务端接受并返回重置结果。
+    expected_status: 200
+    json_body: {}
+    all_keywords:
+      - "reset"
+metadata:
+  source_doc: "../测试方案.md"
+  source_case: "CL-001"
+  coverage: "automated"
+  prefix: "CL"
+  section: "C1. AI 诊室会话与状态推进"
+  nonstandard_inputs:
+    -
+      input_id: "NCL-004"
+      input: "不存在的 session_id、不匹配 tab、提交未知 question_id、重复提交。"
+      assertion: "返回稳定冲突提示或 error envelope；runtime-state 仍可读取。"

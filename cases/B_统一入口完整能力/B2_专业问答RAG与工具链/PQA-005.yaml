@@ -1,0 +1,27 @@
+# 测什么：本 YAML 测试当前时间工具或运行时日期语境，要求系统回答今天日期并结合日期安排复查计划。
+# 怎么断言：回复需要命中 2026/今天/日期/复查任一关键词，用于判断回答包含当前时间语境或复查安排。
+case_id: "PQA-005"
+title: "当前时间工具"
+module: "unified_entry"
+enabled: true
+description: "验证当前日期或今天相关问题能处理运行当天语境并给出复查安排。"
+steps:
+  -
+    name: "询问当前时间"
+    action: "send_message"  # 动作说明：发送“今天是几号”并要求结合当前日期说明复查计划。
+    text: "今天是几号？请用当前日期回答，并说明复查计划如何安排。"
+  -
+    name: "检查日期回答"
+    action: "expect_visible"  # 断言方式：检查回复至少包含 2026/今天/日期/复查任一关键词。
+    any_keywords:
+      - "2026"
+      - "今天"
+      - "日期"
+      - "复查"
+    timeout_seconds: 60
+metadata:
+  source_doc: "../测试方案.md"
+  source_case: "PQA-005"
+  coverage: "automated"
+  prefix: "PQA"
+  section: "B2. 专业问答、RAG 与工具链"

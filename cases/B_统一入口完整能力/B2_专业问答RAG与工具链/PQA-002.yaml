@@ -1,0 +1,32 @@
+# 测什么：本 YAML 测试需要指南依据的专业问题能触发 RAG/search 检索，并在回答中呈现建议和来源依据。
+# 怎么断言：回复需要命中指南/建议/户外/近距离任一内容关键词，并且在参考/引用/依据这一组里至少命中一个来源信号。
+case_id: "PQA-002"
+title: "RAG/search 检索"
+module: "unified_entry"
+enabled: true
+description: "验证需要指南依据的问题能返回知识库检索、引用或参考依据相关信号。"
+steps:
+  -
+    name: "提交引用问题"
+    action: "send_message"  # 动作说明：发送要求依据近视防控指南说明户外活动和近距离用眼建议的问题。
+    text: "请依据近视防控指南，说明儿童每天户外活动和近距离用眼的建议。"
+  -
+    name: "检查 RAG 输出"
+    action: "expect_visible"  # 断言方式：检查回复命中指南/建议/户外/近距离任一关键词，并包含参考/引用/依据任一来源关键词。
+    any_keywords:
+      - "指南"
+      - "建议"
+      - "户外"
+      - "近距离"
+    keyword_groups:
+      -
+        - "参考"
+        - "引用"
+        - "依据"
+    timeout_seconds: 60
+metadata:
+  source_doc: "../测试方案.md"
+  source_case: "PQA-002"
+  coverage: "automated"
+  prefix: "PQA"
+  section: "B2. 专业问答、RAG 与工具链"

@@ -1,0 +1,102 @@
+# 测什么：测量 AI 诊室红旗阳性后的风险告知组件单次响应时间，并在 10 个独立诊室会话同时命中红旗症状时观察瞬时响应。
+# 怎么断言：每个用户创建独立 session、发送急性主诉、提交闪光感红旗选项；按 1 用户/1 并发和 10 用户/10 并发执行，必须返回风险告知/确认相关信号，成功率为 100%。
+case_id: "E1-008"
+title: "AI 诊室红旗风险告知单次与瞬时并发"
+module: "performance"
+enabled: true
+description: "测量 AI 诊室红旗阳性风险告知组件的单次响应时间，并验证 10 个风险告知请求瞬时到达时的基础承载能力。"
+steps:
+  -
+    name: "红旗风险告知单次基线：1 用户 1 并发"
+    # 动作说明：单个用户完成创建 session、发送急性主诉和提交闪光感红旗选项，触发风险告知组件。
+    action: "api_load_test"
+    warmup_requests: 0
+    total_requests: 1
+    concurrency: 1
+    timeout_seconds: 300
+    request_steps:
+      -
+        name: "创建 clinic session"
+        method: "POST"
+        path: "/api/v1/sessions"
+        expected_status: 200
+        json_body:
+          tab_key: "clinic"
+        all_keywords: ["session_id"]
+        save_fields:
+          session_id: "session_id"
+      -
+        name: "发送急性主诉"
+        method: "POST"
+        path: "/api/v1/chat/clinic/stream"
+        expected_status: 200
+        json_body:
+          session_id: "{{session_id}}"
+          message:
+            text: "孩子右眼突然看不清，还伴随闪光感。"
+            images: []
+        all_keywords: ["done", "red_flag_screening"]
+      -
+        name: "提交红旗阳性选项"
+        method: "POST"
+        path: "/api/v1/chat/clinic/structured-submit"
+        expected_status: 200
+        json_body:
+          session_id: "{{session_id}}"
+          question_id: "red_flag_screening"
+          multi_choice_answers: ["flashes"]
+        all_keywords: ["done"]
+        any_keywords: ["风险", "急诊", "确认", "继续"]
+    min_success_rate: 1.0
+    max_p95_seconds: 600.0
+  -
+    name: "红旗风险告知瞬时请求：10 用户 10 并发"
+    # 动作说明：10 个用户同时执行红旗阳性序列，观察风险告知轻量/主模型链路的瞬时响应。
+    action: "api_load_test"
+    warmup_requests: 0
+    total_requests: 10
+    concurrency: 10
+    timeout_seconds: 420
+    request_steps:
+      -
+        name: "创建 clinic session"
+        method: "POST"
+        path: "/api/v1/sessions"
+        expected_status: 200
+        json_body:
+          tab_key: "clinic"
+        all_keywords: ["session_id"]
+        save_fields:
+          session_id: "session_id"
+      -
+        name: "发送急性主诉"
+        method: "POST"
+        path: "/api/v1/chat/clinic/stream"
+        expected_status: 200
+        json_body:
+          session_id: "{{session_id}}"
+          message:
+            text: "孩子右眼突然看不清，还伴随闪光感。"
+            images: []
+        all_keywords: ["done", "red_flag_screening"]
+      -
+        name: "提交红旗阳性选项"
+        method: "POST"
+        path: "/api/v1/chat/clinic/structured-submit"
+        expected_status: 200
+        json_body:
+          session_id: "{{session_id}}"
+          question_id: "red_flag_screening"
+          multi_choice_answers: ["flashes"]
+        all_keywords: ["done"]
+        any_keywords: ["风险", "急诊", "确认", "继续"]
+    min_success_rate: 1.0
+    max_p95_seconds: 900.0
+metadata:
+  source_doc: "../测试方案.md"
+  source_case: "E1-008"
+  coverage: "automated"
+  prefix: "E1"
+  section: "E1. 单组件瞬时请求"
+  load_profile: "clinic_red_flag_notice_single_and_instant_10"
+  bottleneck_dimension: "AI 诊室红旗风险告知组件"

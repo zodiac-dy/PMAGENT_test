@@ -1,0 +1,27 @@
+# Local/private test data. The samples include identifiable and medical data.
+assets/**
+!assets/README.md
+
+# Generated browser/runtime files and test reports.
+runtime/
+output/
+
+# Python caches and test artifacts.
+__pycache__/
+.pytest_cache/
+*.py[cod]
+.coverage
+htmlcov/
+
+# Local configuration, logs, and databases.
+.env
+.env.*
+!.env.example
+*.log
+*.sqlite3
+*.db
+
+# Editor and operating-system files.
+.DS_Store
+.idea/
+.vscode/

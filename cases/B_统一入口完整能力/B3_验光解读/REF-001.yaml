@@ -1,0 +1,62 @@
+# 测什么：本 YAML 测试明确散瞳状态的电脑验光解读能力，依次上传散瞳电脑验光单和非散瞳电脑验光单。
+# 怎么断言：散瞳报告要求命中验光/球镜/柱镜/SE/等效球镜任一字段关键词，同时分别命中右眼或 OD、左眼或 OS、散瞳或睫状肌麻痹三组关键词，并用散瞳电脑验光 groundtruth 做轻量核对；非散瞳报告要求命中非散瞳/验光/等效球镜/复查任一关键词。
+case_id: "REF-001"
+title: "明确散瞳/非散瞳电脑验光单"
+module: "unified_entry"
+enabled: true
+description: "验证明确散瞳状态的电脑验光单能生成验光报告并包含左右眼关键字段。"
+required_assets:
+  - "散瞳电脑验光"
+  - "非散瞳电脑验光"
+steps:
+  -
+    name: "上传散瞳电脑验光单"
+    action: "send_message"  # 动作说明：发送散瞳后电脑验光单解读请求，并上传散瞳电脑验光图片。
+    text: "这是散瞳后的电脑验光单，请解读。"
+    images:
+      - "散瞳电脑验光"
+    timeout_seconds: 180
+  -
+    name: "检查散瞳验光报告"
+    action: "expect_report_matches"  # 断言方式：检查最近助手回复包含验光字段关键词，且分别命中右眼/OD、左眼/OS、散瞳/睫状肌麻痹分组；同时用散瞳样本 groundtruth 轻量核对。
+    any_keywords:
+      - "验光"
+      - "球镜"
+      - "柱镜"
+      - "SE"
+      - "等效球镜"
+    keyword_groups:
+      -
+        - "右眼"
+        - "OD"
+      -
+        - "左眼"
+        - "OS"
+      -
+        - "散瞳"
+        - "睫状肌麻痹"
+    groundtruth_assets:
+      - "散瞳电脑验光"
+    timeout_seconds: 30
+  -
+    name: "上传非散瞳电脑验光单"
+    action: "send_message"  # 动作说明：发送非散瞳电脑验光单解读请求，并上传非散瞳电脑验光图片。
+    text: "这是非散瞳电脑验光单，请解读。"
+    images:
+      - "非散瞳电脑验光"
+    timeout_seconds: 180
+  -
+    name: "检查非散瞳验光报告"
+    action: "expect_report_matches"  # 断言方式：检查最近助手回复至少包含非散瞳/验光/等效球镜/复查任一关键词。
+    any_keywords:
+      - "非散瞳"
+      - "验光"
+      - "等效球镜"
+      - "复查"
+    timeout_seconds: 30
+metadata:
+  source_doc: "../测试方案.md"
+  source_case: "REF-001"
+  coverage: "automated"
+  prefix: "REF"
+  section: "B3. 验光解读"

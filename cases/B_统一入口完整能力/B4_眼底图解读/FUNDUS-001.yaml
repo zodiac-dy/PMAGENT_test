@@ -1,0 +1,34 @@
+# 测什么：本 YAML 测试单张眼底图解读，确认上传一张眼底图后能生成包含眼底结构或报告信号的回复。
+# 怎么断言：回复需要命中眼底/视盘/黄斑/报告任一关键词，并用眼底图 groundtruth 做轻量包含式核对。
+case_id: "FUNDUS-001"
+title: "单张眼底图"
+module: "unified_entry"
+enabled: true
+description: "验证单张眼底图上传后能生成眼底报告并包含眼别、图像质量或报告结构信号。"
+required_assets:
+  - "眼底图"
+steps:
+  -
+    name: "上传单张眼底图"
+    action: "send_message"  # 动作说明：发送单张眼底图解读请求，并上传测试集中的眼底图。
+    text: "这是一张眼底图，请帮我解读。"
+    images:
+      - "眼底图"
+    timeout_seconds: 120
+  -
+    name: "检查眼底报告"
+    action: "expect_report_matches"  # 断言方式：检查最近助手回复至少包含眼底/视盘/黄斑/报告任一关键词，并用眼底图样本 groundtruth 轻量核对。
+    any_keywords:
+      - "眼底"
+      - "视盘"
+      - "黄斑"
+      - "报告"
+    groundtruth_assets:
+      - "眼底图"
+    timeout_seconds: 30
+metadata:
+  source_doc: "../测试方案.md"
+  source_case: "FUNDUS-001"
+  coverage: "automated"
+  prefix: "FUNDUS"
+  section: "B4. 眼底图解读"

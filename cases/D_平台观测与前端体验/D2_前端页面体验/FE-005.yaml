@@ -1,0 +1,28 @@
+# 测什么：验证统一入口回答中的条目化 Markdown、参考/引用提示，以及复制或导出等消息渲染入口的基础可见性。
+# 怎么断言：发送条目形式的近视防控建议请求后，在 60 秒内用 any_keywords 核验页面或助手回复包含建议、参考、引用、复制、导出之一。
+case_id: "FE-005"
+title: "消息与报告渲染"
+module: "unified_entry"
+enabled: true
+description: "验证 Markdown、引用标签、报告卡和复制导出入口等消息渲染基础信号。"
+steps:
+  -
+    name: "提交报告类问题"
+    action: "send_message"  # 动作：向统一入口发送需要条目化建议和参考依据的问题，触发 Markdown/引用类渲染。
+    text: "请用条目形式说明近视防控建议，并给出参考依据。"
+  -
+    name: "检查渲染信号"
+    action: "expect_visible"  # 动作：等待页面或助手回复出现消息渲染、引用或操作入口相关信号。
+    any_keywords:
+      - "建议"  # 核验：命中建议内容即可说明回答主体已渲染。
+      - "参考"  # 核验：命中参考依据即可说明参考信息或文本出现。
+      - "引用"  # 核验：命中引用即可说明引用标签或引用文案出现。
+      - "复制"  # 核验：命中复制即可说明消息操作入口出现。
+      - "导出"  # 核验：命中导出即可说明报告/消息导出入口出现。
+    timeout_seconds: 60
+metadata:
+  source_doc: "../测试方案.md"
+  source_case: "FE-005"
+  coverage: "automated"
+  prefix: "FE"
+  section: "D2. 前端页面体验"

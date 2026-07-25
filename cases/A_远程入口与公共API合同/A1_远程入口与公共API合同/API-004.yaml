@@ -1,0 +1,105 @@
+# 测什么：验证统一入口 API 对空输入、缺字段、错误 previous_response_id 和非法图片 URL 返回稳定错误 envelope。
+# 怎么断言：分别提交非规范请求，断言 HTTP 4xx 状态符合预期且响应体包含 error。
+# 非规范输入：NAPI-001, NAPI-002, NAPI-003
+case_id: "API-004"
+title: "API 错误合同"
+module: "api_contract"
+enabled: true
+description: "验证统一入口 API 对空输入、缺字段、错误 previous_response_id 和非法图片 URL 返回稳定错误 envelope。"
+steps:
+  -
+    name: "空 input"
+    # 动作说明：向统一 chat 接口发送 input: []，模拟完全没有用户输入的非法请求。
+    action: "api_request" # 发起 POST /api/v1/chat 请求。
+    method: "POST"
+    path: "/api/v1/chat"
+    # 核验说明：断言 HTTP 422，并检查响应正文包含 error，确认参数校验错误以统一错误 envelope 返回。
+    expected_status: 422
+    json_body:
+      input: []
+    all_keywords:
+      - "error"
+  -
+    name: "无 user 消息"
+    # 动作说明：向统一 chat 接口只发送 assistant 角色消息“助手消息”，模拟缺少 user 消息的非法对话输入。
+    action: "api_request" # 发起 POST /api/v1/chat 请求。
+    method: "POST"
+    path: "/api/v1/chat"
+    # 核验说明：断言 HTTP 400，并检查响应正文包含 error，确认业务校验拒绝没有 user 消息的请求。
+    expected_status: 400
+    json_body:
+      input:
+        -
+          role: "assistant"
+          content:
+            -
+              type: "input_text"
+              text: "助手消息"
+    all_keywords:
+      - "error"
+  -
+    name: "错误 previous_response_id"
+    # 动作说明：发送用户文本“继续上一次问题。”，同时携带不存在的 previous_response_id=resp_missing，模拟续聊引用错误。
+    action: "api_request" # 发起 POST /api/v1/chat 请求。
+    method: "POST"
+    path: "/api/v1/chat"
+    # 核验说明：断言 HTTP 404，并检查响应正文包含 error，确认不存在的上一轮响应不会被静默忽略或创建错误上下文。
+    expected_status: 404
+    json_body:
+      input:
+        -
+          role: "user"
+          content:
+            -
+              type: "input_text"
+              text: "继续上一次问题。"
+      stream: false
+      metadata:
+        source: "automation_remote_case"
+        case_id: "API-004"
+      previous_response_id: "resp_missing"
+    all_keywords:
+      - "error"
+  -
+    name: "非法图片 URL"
+    # 动作说明：发送“请解读这张图片。”并附带 ftp://example.invalid/image.jpg，模拟不被允许的图片 URL 协议。
+    action: "api_request" # 发起 POST /api/v1/chat 请求。
+    method: "POST"
+    path: "/api/v1/chat"
+    # 核验说明：断言 HTTP 400，并检查响应正文包含 error，确认非法图片地址被稳定拒绝。
+    expected_status: 400
+    json_body:
+      input:
+        -
+          role: "user"
+          content:
+            -
+              type: "input_text"
+              text: "请解读这张图片。"
+            -
+              type: "input_image"
+              image_url: "ftp://example.invalid/image.jpg"
+      metadata:
+        source: "automation_remote_case"
+        case_id: "API-004"
+    all_keywords:
+      - "error"
+metadata:
+  source_doc: "../测试方案.md"
+  source_case: "API-004"
+  coverage: "automated"
+  prefix: "API"
+  section: "A. 远程入口与公共 API 合同"
+  nonstandard_inputs:
+    -
+      input_id: "NAPI-001"
+      input: "空 input、无 user 消息、空文本且无图片。"
+      assertion: "HTTP 状态符合预期；错误体含 error；不会创建可继续的错误 conversation。"
+    -
+      input_id: "NAPI-002"
+      input: "非法 JSON、缺字段、字段类型错误。"
+      assertion: "HTTP 状态符合预期；错误体含 error.code/message/category/retryable 或等价错误 envelope。"
+    -
+      input_id: "NAPI-003"
+      input: "错误 previous_response_id、非法图片 URL。"
+      assertion: "返回稳定错误；不会沿用或污染其他 conversation。"

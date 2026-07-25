@@ -1,0 +1,143 @@
+# 测什么：AI 诊室历史接口能检索、读取并删除本轮真实眼底材料报告会话。
+# 怎么断言：先上传双眼真实眼底图生成 rendered_report，再保存 active-child conversation_id；随后按 ID 搜索列表、读取详情并断言眼底材料报告内容，最后删除本轮 conversation。
+case_id: "CM-005"
+title: "AI 诊室材料报告历史"
+module: "api_contract"
+enabled: true
+description: "验证包含真实眼底材料报告的 clinic conversation 可以被历史列表搜索、详情读取并按本轮 conversation_id 删除。"
+required_assets:
+  - "双眼眼底图"
+steps:
+  -
+    name: "创建 clinic session"
+    action: "api_request"
+    # 动作说明：创建新的 AI 诊室会话，为本轮历史样本准备独立 session。
+    method: "POST"
+    path: "/api/v1/sessions"
+    # 断言说明：保存 session_id 供材料报告生成链路复用。
+    expected_status: 200
+    json_body:
+      tab_key: "clinic"
+    all_keywords:
+      - "session_id"
+    save_fields:
+      session_id: "session_id"
+  -
+    name: "触发红旗筛查"
+    action: "api_request"
+    # 动作说明：发送带唯一历史关键词的眼底材料主诉，后续可在历史详情中复核该会话来自本轮自动化。
+    method: "POST"
+    path: "/api/v1/chat/clinic/stream"
+    # 断言说明：确认进入红旗筛查题卡。
+    expected_status: 200
+    json_body:
+      session_id: "{{session_id}}"
+      message:
+        text: "10岁女孩，右眼视物变形伴飞蚊一周，没有眼痛；我已经准备好右眼和左眼眼底照相图片。请AI诊室下一步直接收集眼底材料，不要先生成报告。自动化眼底材料历史样本。"
+        images: []
+    all_keywords:
+      - "done"
+      - "red_flag_screening"
+    timeout_seconds: 180
+  -
+    name: "进入眼底材料卡"
+    action: "api_request"
+    # 动作说明：提交红旗阴性选项 none，进入 fundus_upload 材料卡。
+    method: "POST"
+    path: "/api/v1/chat/clinic/structured-submit"
+    # 断言说明：保存真实 fundus_upload question_id，后续上传材料时原样提交。
+    expected_status: 200
+    json_body:
+      session_id: "{{session_id}}"
+      question_id: "red_flag_screening"
+      multi_choice_answers:
+        - "none"
+    all_keywords:
+      - "done"
+      - "fundus_upload"
+      - "pending_input"
+    save_fields:
+      fundus_question_id: "pending_input.question_id"
+    timeout_seconds: 240
+  -
+    name: "上传双眼眼底图生成材料报告"
+    action: "api_request"
+    # 动作说明：上传双眼真实眼底图，生成含眼底照片检查报告的 AI 诊室报告。
+    method: "POST"
+    path: "/api/v1/chat/clinic/structured-submit"
+    # 断言说明：断言材料报告生成完成，响应包含 rendered_report、has_report 状态字段和眼底材料关键内容；此时诊室可继续追问，has_report 可为 false。
+    expected_status: 200
+    json_body:
+      session_id: "{{session_id}}"
+      question_id: "{{fundus_question_id}}"
+      fundus_upload_submission:
+        images:
+          - "{{base64:双眼眼底图:0}}"
+          - "{{base64:双眼眼底图:1}}"
+        note: "自动化真实材料：用于历史检索的双眼眼底图。"
+    all_keywords:
+      - "done"
+      - "rendered_report"
+      - "has_report"
+      - "眼底"
+    timeout_seconds: 420
+  -
+    name: "读取 active-child"
+    action: "api_request"
+    # 动作说明：读取当前 session 的 active child，保存本轮 AI 诊室 conversation_id。
+    method: "POST"
+    path: "/api/v1/sessions/{{session_id}}/active-child"
+    # 断言说明：保存 conversation_id，报告总览和后续历史接口都使用该 ID。
+    expected_status: 200
+    json_body:
+      tab_key: "clinic"
+    all_keywords:
+      - "conversation_id"
+      - "clinic"
+    save_fields:
+      clinic_conversation_id: "conversation_id"
+  -
+    name: "按 conversation_id 搜索 clinic 历史列表"
+    action: "api_request"
+    # 动作说明：用本轮保存的 conversation_id 搜索 AI 诊室历史列表，避免命中旧样本。
+    method: "GET"
+    path: "/api/v1/chat/clinic/conversations?limit=5&offset=0&q={{clinic_conversation_id}}"
+    # 断言说明：断言列表包含 conversations 和本轮 conversation_id。
+    expected_status: 200
+    all_keywords:
+      - "conversations"
+      - "{{clinic_conversation_id}}"
+  -
+    name: "读取 clinic 材料报告详情"
+    action: "api_request"
+    # 动作说明：读取本轮 AI 诊室历史详情，复核材料报告和历史消息被保存。
+    method: "GET"
+    path: "/api/v1/chat/clinic/conversations/{{clinic_conversation_id}}"
+    # 断言说明：详情必须包含 history、本轮 conversation_id、眼底材料内容和 rendered_report/has_report 信号。
+    expected_status: 200
+    all_keywords:
+      - "history"
+      - "{{clinic_conversation_id}}"
+      - "眼底"
+      - "右眼"
+      - "左眼"
+    any_keywords:
+      - "rendered_report"
+      - "has_report"
+      - "自动化眼底材料历史样本"
+  -
+    name: "删除 clinic conversation"
+    action: "api_request"
+    # 动作说明：删除本轮保存的 clinic_conversation_id，清理自动化生成的材料报告历史样本。
+    method: "DELETE"
+    path: "/api/v1/chat/clinic/conversations/{{clinic_conversation_id}}"
+    # 断言说明：断言删除接口返回 deleted，且只删除本轮显式保存的 ID。
+    expected_status: 200
+    all_keywords:
+      - "deleted"
+metadata:
+  source_doc: "../测试方案.md"
+  source_case: "CM-005"
+  coverage: "automated"
+  prefix: "CM"
+  section: "C2. AI 诊室材料、报告与历史"

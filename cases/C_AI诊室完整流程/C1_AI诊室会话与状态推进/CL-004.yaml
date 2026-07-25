@@ -1,0 +1,38 @@
+# 测什么：AI 诊室在无红旗且基础信息缺失时，会继续追问年龄、性别、发病时间和眼别等基础信息。
+# 怎么断言：选择无红旗后检查年龄、性别、发病时间、眼别或基础信息等题卡关键词。
+case_id: "CL-004"
+title: "基础信息采集"
+module: "ai_clinic"
+enabled: true
+description: "验证基础信息缺失时题卡追问年龄、性别、发病时间和眼别。"
+steps:
+  -
+    name: "发送缺信息主诉"
+    action: "send_message"
+    # 动作说明：发送“孩子最近总说看不清。”，模拟缺少年龄、性别、发病时间和眼别的普通主诉。
+    text: "孩子最近总说看不清。"
+  -
+    name: "选择无红旗"
+    action: "choose_option"
+    # 动作说明：在红旗筛查题卡中选择“以上均无”并点击“提交”，模拟用户否认危险症状。
+    texts:
+      - "以上均无"
+    button: "提交"
+  -
+    name: "检查基础信息题卡"
+    action: "expect_visible"
+    # 动作说明：检查红旗阴性提交后是否进入基础信息采集题卡。
+    # 断言说明：至少命中年龄、性别、发病、眼别、单眼、双眼中的一个关键词，确认系统正在追问基础信息。
+    any_keywords:
+      - "年龄"
+      - "性别"
+      - "发病"
+      - "眼别"
+      - "单眼"
+      - "双眼"
+metadata:
+  source_doc: "../测试方案.md"
+  source_case: "CL-004"
+  coverage: "automated"
+  prefix: "CL"
+  section: "C1. AI 诊室会话与状态推进"

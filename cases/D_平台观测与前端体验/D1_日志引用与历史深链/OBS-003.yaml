@@ -1,0 +1,49 @@
+# 测什么：验证专业问答产生的本轮 conversation_id 可以反查 QA chain，并能看到回答来源、路由或主模型等链路侧证。
+# 怎么断言：创建问答样本时断言 HTTP 200 且包含 conversation_id，并保存该字段；查询 QA chain 时断言 HTTP 200、包含 events，且 answer_source/router/main_model 三个关键词至少命中一个。
+case_id: "OBS-003"
+title: "QA chain"
+module: "api_contract"
+enabled: true
+description: "验证 professional QA 本轮 conversation_id 可查询 QA chain 事件和 answer_source 侧证。"
+steps:
+  -
+    name: "创建专业问答样本"
+    action: "api_request"  # 动作：向统一聊天接口发送专业问答“儿童低浓度阿托品控制近视的适应证是什么？”，用于生成可追踪的会话。
+    method: "POST"
+    path: "/api/v1/chat"
+    expected_status: 200  # 核验：聊天接口必须返回 HTTP 200。
+    json_body:
+      input:
+        -
+          role: "user"
+          content:
+            -
+              type: "input_text"
+              text: "儿童低浓度阿托品控制近视的适应证是什么？"
+      stream: false
+      metadata:
+        source: "automation_remote_case"
+        case_id: "OBS-003"
+    all_keywords:
+      - "conversation_id"  # 核验：响应体必须包含 conversation_id，后续用它查询 QA chain。
+    save_fields:
+      conversation_id: "conversation_id"  # 动作：保存本轮 conversation_id，作为下一步日志查询参数。
+    timeout_seconds: 90
+  -
+    name: "查询 QA chain"
+    action: "api_request"  # 动作：用上一步保存的 conversation_id 查询该会话的 QA chain 事件。
+    method: "GET"
+    path: "/api/v1/logs/qa-chain?conversation_id={{conversation_id}}"
+    expected_status: 200  # 核验：QA chain 查询必须返回 HTTP 200。
+    all_keywords:
+      - "events"  # 核验：响应体必须包含 events，说明链路事件列表存在。
+    any_keywords:
+      - "answer_source"  # 核验：至少命中 answer_source/router/main_model 之一，证明有回答来源或路由侧证。
+      - "router"
+      - "main_model"
+metadata:
+  source_doc: "../测试方案.md"
+  source_case: "OBS-003"
+  coverage: "automated"
+  prefix: "OBS"
+  section: "D1. 日志、引用与历史深链"

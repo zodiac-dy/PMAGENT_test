@@ -1,0 +1,80 @@
+# 测什么：测量验光单 OCR 与电脑验光解读组件的单次请求时间，并在 10 张验光单同一时刻到达时观察视觉模型链路的瞬时响应。
+# 怎么断言：先以 1 请求/1 并发建立单次基线，再以 10 请求/10 并发瞬时上传真实散瞳电脑验光单；所有响应必须为 HTTP 200，包含核心响应字段并命中验光输出信号，成功率为 100%，报告 p95 和吞吐量。
+case_id: "E1-003"
+title: "验光单解读单次与瞬时并发"
+module: "performance"
+enabled: true
+description: "测量验光单 OCR 与电脑验光解读的单次响应时间，并验证 10 个图片请求瞬时到达时的基础承载能力。"
+required_assets:
+  - "散瞳电脑验光"
+steps:
+  -
+    name: "验光单单次基线：1 请求 1 并发"
+    # 动作说明：只上传 1 张真实散瞳电脑验光单，记录 OCR 和验光解读链路的单次响应时间。
+    action: "api_load_test"
+    method: "POST"
+    path: "/api/v1/chat"
+    warmup_requests: 0
+    total_requests: 1
+    concurrency: 1
+    timeout_seconds: 240
+    json_body:
+      input:
+        -
+          role: "user"
+          content:
+            -
+              type: "input_text"
+              text: "这是散瞳后的电脑验光单，请解读。"
+            -
+              type: "input_image"
+              image_url: "{{data_url:散瞳电脑验光}}"
+      stream: false
+      metadata:
+        source: "automation_load_case"
+        case_id: "E1-003"
+        load_profile: "component_single_request"
+    expected_status: 200
+    all_keywords: ["id", "conversation_id", "output", "metadata"]
+    any_keywords: ["验光", "球镜", "柱镜", "SE", "等效球镜"]
+    min_success_rate: 1.0
+    max_p95_seconds: 300.0
+  -
+    name: "验光单瞬时请求：10 请求 10 并发"
+    # 动作说明：10 个独立验光单请求同时上传，观察 OCR 和电脑验光解读模型的瞬时响应。
+    action: "api_load_test"
+    method: "POST"
+    path: "/api/v1/chat"
+    warmup_requests: 0
+    total_requests: 10
+    concurrency: 10
+    timeout_seconds: 420
+    json_body:
+      input:
+        -
+          role: "user"
+          content:
+            -
+              type: "input_text"
+              text: "这是散瞳后的电脑验光单，请解读。"
+            -
+              type: "input_image"
+              image_url: "{{data_url:散瞳电脑验光}}"
+      stream: false
+      metadata:
+        source: "automation_load_case"
+        case_id: "E1-003"
+        load_profile: "component_instant_10"
+    expected_status: 200
+    all_keywords: ["id", "conversation_id", "output", "metadata"]
+    any_keywords: ["验光", "球镜", "柱镜", "SE", "等效球镜"]
+    min_success_rate: 1.0
+    max_p95_seconds: 600.0
+metadata:
+  source_doc: "../测试方案.md"
+  source_case: "E1-003"
+  coverage: "automated"
+  prefix: "E1"
+  section: "E1. 单组件瞬时请求"
+  load_profile: "refraction_single_and_instant_10"
+  bottleneck_dimension: "验光单 OCR + 电脑验光解读模型"

@@ -1,0 +1,37 @@
+# 测什么：本 YAML 测试统一入口同一会话内的连续上下文能力，先问户外活动与近视防控，再追问每天时长。
+# 怎么断言：首轮回复需要命中户外/近视/光照任一关键词；追问回复需要命中每天/2小时/户外/时间任一关键词，用这些信号判断系统沿用上文回答了“多久”。
+case_id: "UE-002"
+title: "统一入口连续上下文"
+module: "unified_entry"
+enabled: true
+description: "验证同一统一入口会话中连续两轮对话能沿用上下文并回答追问。"
+steps:
+  -
+    name: "首轮问题"
+    action: "send_message"  # 动作说明：发送“户外活动为什么有助于近视防控”的首轮问题。
+    text: "户外活动为什么有助于近视防控？"
+  -
+    name: "首轮回答"
+    action: "expect_visible"  # 断言方式：检查首轮回复至少包含户外/近视/光照任一关键词。
+    any_keywords:
+      - "户外"
+      - "近视"
+      - "光照"
+  -
+    name: "追问"
+    action: "send_message"  # 动作说明：在同一会话中追问“每天多久比较合适”。
+    text: "那每天多久比较合适？"
+  -
+    name: "续聊回答"
+    action: "expect_visible"  # 断言方式：检查追问回复至少包含每天/2小时/户外/时间任一关键词。
+    any_keywords:
+      - "每天"
+      - "2小时"
+      - "户外"
+      - "时间"
+metadata:
+  source_doc: "../测试方案.md"
+  source_case: "UE-002"
+  coverage: "automated"
+  prefix: "UE"
+  section: "B1. 统一入口路由、上下文与历史"

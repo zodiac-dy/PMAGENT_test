@@ -1,0 +1,112 @@
+# 测什么：测量 AI 诊室报告生成组件的单次响应时间，并在 10 个独立诊室会话同时请求报告时观察报告链路的瞬时响应。
+# 怎么断言：每个用户创建 session、生成问诊上下文、读取 active-child 后调用 clinic report；必须返回 rendered_report/report 和家长版或摘要信号，成功率为 100%。
+case_id: "E1-010"
+title: "AI 诊室报告生成单次与瞬时并发"
+module: "performance"
+enabled: true
+description: "测量 AI 诊室报告生成及家长版报告链路的单次响应时间，并验证 10 个会话同时生成报告时的基础承载能力。"
+steps:
+  -
+    name: "诊室报告单次基线：1 用户 1 并发"
+    # 动作说明：单个用户创建诊室会话、发送主诉、读取 active-child 后请求报告生成。
+    action: "api_load_test"
+    warmup_requests: 0
+    total_requests: 1
+    concurrency: 1
+    timeout_seconds: 420
+    request_steps:
+      -
+        name: "创建 clinic session"
+        method: "POST"
+        path: "/api/v1/sessions"
+        expected_status: 200
+        json_body:
+          tab_key: "clinic"
+        all_keywords: ["session_id"]
+        save_fields:
+          session_id: "session_id"
+      -
+        name: "生成问诊上下文"
+        method: "POST"
+        path: "/api/v1/chat/clinic/stream"
+        expected_status: 200
+        json_body:
+          session_id: "{{session_id}}"
+          message:
+            text: "8岁男孩，双眼看黑板不清楚一周。"
+            images: []
+        all_keywords: ["done"]
+      -
+        name: "读取 active-child"
+        method: "POST"
+        path: "/api/v1/sessions/{{session_id}}/active-child"
+        expected_status: 200
+        json_body:
+          tab_key: "clinic"
+        all_keywords: ["conversation_id"]
+      -
+        name: "生成 clinic report"
+        method: "POST"
+        path: "/api/v1/chat/clinic/report?session_id={{session_id}}"
+        expected_status: 200
+        json_body: {}
+        all_keywords: ["rendered_report", "report"]
+        any_keywords: ["parent", "家长", "summary", "建议"]
+    min_success_rate: 1.0
+    max_p95_seconds: 900.0
+  -
+    name: "诊室报告瞬时请求：10 用户 10 并发"
+    # 动作说明：10 个用户同时执行问诊上下文准备和报告生成，观察报告主模型、建议润色和家长版报告链路的瞬时响应。
+    action: "api_load_test"
+    warmup_requests: 0
+    total_requests: 10
+    concurrency: 10
+    timeout_seconds: 600
+    request_steps:
+      -
+        name: "创建 clinic session"
+        method: "POST"
+        path: "/api/v1/sessions"
+        expected_status: 200
+        json_body:
+          tab_key: "clinic"
+        all_keywords: ["session_id"]
+        save_fields:
+          session_id: "session_id"
+      -
+        name: "生成问诊上下文"
+        method: "POST"
+        path: "/api/v1/chat/clinic/stream"
+        expected_status: 200
+        json_body:
+          session_id: "{{session_id}}"
+          message:
+            text: "8岁男孩，双眼看黑板不清楚一周。"
+            images: []
+        all_keywords: ["done"]
+      -
+        name: "读取 active-child"
+        method: "POST"
+        path: "/api/v1/sessions/{{session_id}}/active-child"
+        expected_status: 200
+        json_body:
+          tab_key: "clinic"
+        all_keywords: ["conversation_id"]
+      -
+        name: "生成 clinic report"
+        method: "POST"
+        path: "/api/v1/chat/clinic/report?session_id={{session_id}}"
+        expected_status: 200
+        json_body: {}
+        all_keywords: ["rendered_report", "report"]
+        any_keywords: ["parent", "家长", "summary", "建议"]
+    min_success_rate: 1.0
+    max_p95_seconds: 1500.0
+metadata:
+  source_doc: "../测试方案.md"
+  source_case: "E1-010"
+  coverage: "automated"
+  prefix: "E1"
+  section: "E1. 单组件瞬时请求"
+  load_profile: "clinic_report_single_and_instant_10"
+  bottleneck_dimension: "诊室报告主模型 + 建议润色 + 家长版报告"

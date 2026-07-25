@@ -1,0 +1,27 @@
+# 测什么：验证统一入口对近视防控问题的流式回答能正常展示，最终页面上留下稳定的助手消息。
+# 怎么断言：发送“儿童近视防控三个重点”问题后，在 60 秒内用 any_keywords 核验页面或助手回复包含户外、近距离、复查、近视之一。
+case_id: "FE-004"
+title: "流式展示"
+module: "unified_entry"
+enabled: true
+description: "验证统一入口流式回答能在页面逐步展示并最终出现稳定助手消息。"
+steps:
+  -
+    name: "提交流式问题"
+    action: "send_message"  # 动作：向统一入口发送儿童近视防控问题，触发流式助手回答。
+    text: "请简要说明儿童近视防控的三个重点。"
+  -
+    name: "检查流式结果"
+    action: "expect_visible"  # 动作：等待流式输出完成或出现稳定可见的近视防控回答片段。
+    any_keywords:
+      - "户外"  # 核验：命中户外活动相关建议即可通过。
+      - "近距离"  # 核验：命中近距离用眼控制建议即可通过。
+      - "复查"  # 核验：命中复查随访建议即可通过。
+      - "近视"  # 核验：命中近视主题词即可通过。
+    timeout_seconds: 60
+metadata:
+  source_doc: "../测试方案.md"
+  source_case: "FE-004"
+  coverage: "automated"
+  prefix: "FE"
+  section: "D2. 前端页面体验"

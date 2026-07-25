@@ -1,0 +1,43 @@
+# 测什么：验证统一历史页、AI 诊室问诊历史页和日志页这些前端观测页面都能直接打开，并展示搜索、过滤、概览或请求详情等入口。
+# 怎么断言：分别打开 history、clinic_history 和 /logs；历史页用 any_keywords 核验标题、搜索词、搜索入口或空态提示，日志页用 any_keywords 核验日志、概览、过滤、QA、chain 或请求之一。
+case_id: "FE-007"
+title: "历史和日志页面"
+module: "frontend_component"
+enabled: true
+description: "验证历史、问诊历史和日志页面可打开，并展示搜索、过滤或详情入口。"
+steps:
+  -
+    name: "打开统一历史"
+    action: "open_url"  # 动作：打开统一入口历史页，并携带搜索词 q=自动化。
+    text: "/?tab=history&q=自动化"
+    any_keywords:
+      - "历史对话"  # 核验：出现统一入口历史标题即可通过。
+      - "搜索"  # 核验：出现搜索入口即可通过。
+      - "自动化"  # 核验：页面回显深链搜索词即可通过。
+      - "没有匹配"  # 核验：无结果时出现空态提示即可通过。
+  -
+    name: "打开问诊历史"
+    action: "open_url"  # 动作：打开 AI 诊室问诊历史页，并携带搜索词 q=自动化。
+    text: "/?tab=clinic_history&q=自动化"
+    any_keywords:
+      - "问诊历史"  # 核验：出现问诊历史标题即可通过。
+      - "搜索"  # 核验：出现搜索入口即可通过。
+      - "自动化"  # 核验：页面回显深链搜索词即可通过。
+      - "没有匹配"  # 核验：无结果时出现空态提示即可通过。
+  -
+    name: "打开日志页"
+    action: "open_url"  # 动作：打开日志观测页面 /logs，检查日志 UI 是否可访问。
+    text: "/logs"
+    any_keywords:
+      - "日志"  # 核验：出现日志标题或日志文案即可通过。
+      - "概览"  # 核验：出现概览入口即可说明统计区域可见。
+      - "过滤"  # 核验：出现过滤入口即可说明筛选控件可见。
+      - "QA"  # 核验：出现 QA 相关文案即可说明 QA chain 入口可能可见。
+      - "chain"  # 核验：出现 chain 文案即可说明链路观测入口可能可见。
+      - "请求"  # 核验：出现请求文案即可说明请求日志详情相关内容可见。
+metadata:
+  source_doc: "../测试方案.md"
+  source_case: "FE-007"
+  coverage: "automated"
+  prefix: "FE"
+  section: "D2. 前端页面体验"
