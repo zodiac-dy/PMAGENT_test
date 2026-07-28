@@ -1,7 +1,15 @@
 environment:
-  name: remote_pmagent
-  base_url: http://47.102.112.10:6006/
-  api_base_url: http://47.102.112.10:6006/
+  # 只需修改这一行即可在 local 和 remote 之间切换测试目标。
+  target: local
+  targets:
+    local:
+      name: local_pmagent
+      base_url: http://127.0.0.1:6006/
+      api_base_url: http://127.0.0.1:6006/
+    remote:
+      name: remote_pmagent
+      base_url: http://47.102.112.10:6006/
+      api_base_url: http://47.102.112.10:6006/
 
 cases_root: cases
 
@@ -31,8 +39,8 @@ selection:
 execution:
   browser:
     engine: chromium
-    # Playwright 使用 Chromium 驱动连接正式 Microsoft Edge。
-    channel: msedge
+    # 使用 PMAGENT 环境中安装的 Playwright Chromium，服务器无需安装 Edge。
+    channel: null
     headless: true
     viewport:
       width: 1440

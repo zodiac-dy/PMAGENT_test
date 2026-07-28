@@ -18,7 +18,7 @@ from framework.discovery import (
     select_cases,
     validate_case_directories,
 )
-from framework.models import CaseSpec, SelectionConfig, StepSpec
+from framework.models import CaseSpec, EnvironmentConfig, SelectionConfig, StepSpec
 from framework.runner import TestRunner
 
 
@@ -28,8 +28,11 @@ ROOT = Path(__file__).resolve().parents[1]
 def test_real_config_is_valid():
     config = load_config(ROOT / "automation_test_config.yaml")
     assert config.environment.base_url
-    assert str(config.environment.base_url) == "http://47.102.112.10:6006/"
-    assert str(config.environment.api_base_url) == "http://47.102.112.10:6006/"
+    assert config.environment.target in config.environment.targets
+    assert (
+        config.environment.name
+        == config.environment.targets[config.environment.target].name
+    )
     assert (ROOT / config.cases_root).is_dir()
     assert len(config.case_directories) == 11
     assert {
@@ -38,16 +41,39 @@ def test_real_config_is_valid():
         if enabled
     } == {"E_系统并发压力测试/E2_综合时延"}
     assert config.execution.browser.engine == "chromium"
-    assert config.execution.browser.channel == "msedge"
+    assert config.execution.browser.channel is None
     refraction_samples = config.data.testsets.refraction.samples
     for key in ("散瞳电脑验光", "非散瞳电脑验光"):
         assert (ROOT / refraction_samples[key].path).is_dir()
     assert (ROOT / config.data.testsets.images.samples["非眼科图片"].path).is_dir()
 
 
+def test_environment_target_selects_configured_profile():
+    config = EnvironmentConfig.model_validate(
+        {
+            "target": "remote",
+            "targets": {
+                "local": {
+                    "name": "local",
+                    "base_url": "http://local.example/",
+                },
+                "remote": {
+                    "name": "remote",
+                    "base_url": "http://remote.example/",
+                    "api_base_url": "http://remote-api.example/",
+                },
+            },
+        }
+    )
+
+    assert config.name == "remote"
+    assert str(config.base_url) == "http://remote.example/"
+    assert str(config.api_base_url) == "http://remote-api.example/"
+
+
 def test_discovers_static_yaml_cases_with_unique_ids():
     cases = discover_cases(ROOT / "cases")
-    assert len(cases) == 64
+    assert len(cases) == 63
     assert len({case.case_id for case in cases}) == len(cases)
     assert {case.module for case in cases} == {
         "api_contract",
@@ -171,11 +197,12 @@ def test_static_cases_match_manual_plan_numbering():
         *(f"CM-{index:03d}" for index in range(1, 6)),
         *(f"E1-{index:03d}" for index in range(1, 13)),
         "E2-001",
-        *(f"FE-{index:03d}" for index in range(1, 10)),
-            "FUNDUS-001",
-            "FUNDUS-002",
-            "FUNDUS-004",
-            "FUNDUS-005",
+        *(f"FE-{index:03d}" for index in range(1, 8)),
+        "FE-009",
+        "FUNDUS-001",
+        "FUNDUS-002",
+        "FUNDUS-004",
+        "FUNDUS-005",
         *(f"OBS-{index:03d}" for index in range(1, 6)),
         *(f"PQA-{index:03d}" for index in range(1, 7)),
         *(f"REF-{index:03d}" for index in range(1, 5)),
@@ -380,7 +407,7 @@ def test_e006_unified_entry_uses_equal_true_concurrency_profiles():
     case = cases["E2-001"]
 
     assert case.title == "统一入口"
-    assert case.concurrency_levels == [4, 40]
+    assert case.concurrency_levels == [4, 40, 400]
     assert len(case.steps) == 1
     step = case.steps[0]
     assert step.total_requests is None

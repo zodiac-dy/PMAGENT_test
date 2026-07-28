@@ -1,3 +1,4 @@
+# 兼容参考：默认启动不再读取此文件，自动测试统一复用 ../PMAGENT/.venv。
 name: PMAGENT_test
 channels:
   - defaults

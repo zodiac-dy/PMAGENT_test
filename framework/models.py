@@ -9,10 +9,39 @@ class StrictModel(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
-class EnvironmentConfig(StrictModel):
+class EnvironmentTargetConfig(StrictModel):
     name: str
     base_url: HttpUrl
     api_base_url: Optional[HttpUrl] = None
+
+
+class EnvironmentConfig(StrictModel):
+    target: Literal["local", "remote"] = "local"
+    targets: Dict[str, EnvironmentTargetConfig]
+
+    @model_validator(mode="after")
+    def selected_target_exists(self) -> "EnvironmentConfig":
+        if self.target not in self.targets:
+            raise ValueError(
+                f"environment.target={self.target!r} 未在 environment.targets 中配置"
+            )
+        return self
+
+    @property
+    def selected(self) -> EnvironmentTargetConfig:
+        return self.targets[self.target]
+
+    @property
+    def name(self) -> str:
+        return self.selected.name
+
+    @property
+    def base_url(self) -> HttpUrl:
+        return self.selected.base_url
+
+    @property
+    def api_base_url(self) -> Optional[HttpUrl]:
+        return self.selected.api_base_url
 
 
 class SelectionConfig(StrictModel):

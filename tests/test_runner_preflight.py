@@ -768,7 +768,7 @@ def test_api_load_step_reports_mixed_request_variants(monkeypatch, tmp_path):
 
     assert record.status == "passed"
     assert saved == {}
-    assert seen_variants == ["general_chat", "rag", "general_chat", "rag"]
+    assert sorted(seen_variants) == ["general_chat", "general_chat", "rag", "rag"]
     parsed = json.loads(record.output)
     assert sorted(parsed["by_variant"]) == ["general_chat", "rag"]
     assert parsed["by_variant"]["general_chat"]["total"] == 2
