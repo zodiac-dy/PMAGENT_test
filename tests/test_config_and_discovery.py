@@ -47,7 +47,7 @@ def test_real_config_is_valid():
 
 def test_discovers_static_yaml_cases_with_unique_ids():
     cases = discover_cases(ROOT / "cases")
-    assert len(cases) == 65
+    assert len(cases) == 64
     assert len({case.case_id for case in cases}) == len(cases)
     assert {case.module for case in cases} == {
         "api_contract",
@@ -172,7 +172,10 @@ def test_static_cases_match_manual_plan_numbering():
         *(f"E1-{index:03d}" for index in range(1, 13)),
         "E2-001",
         *(f"FE-{index:03d}" for index in range(1, 10)),
-        *(f"FUNDUS-{index:03d}" for index in range(1, 6)),
+            "FUNDUS-001",
+            "FUNDUS-002",
+            "FUNDUS-004",
+            "FUNDUS-005",
         *(f"OBS-{index:03d}" for index in range(1, 6)),
         *(f"PQA-{index:03d}" for index in range(1, 7)),
         *(f"REF-{index:03d}" for index in range(1, 5)),

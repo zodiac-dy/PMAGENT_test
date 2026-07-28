@@ -12,9 +12,9 @@ environment:
 
 ## 准备远程目标
 
-运行测试前，请确认浏览器可以打开 `http://47.102.112.10:6006/`，并且 `GET http://47.102.112.10:6006/api/v1/logs/summary` 能返回 JSON。远程 6006 是前端入口，API 通过同源 `/api/...` 代理访问；不要把 `api_base_url` 改成本地 `6008`。
+运行测试前，请确认浏览器可以打开 `http://47.102.112.10:6006/`，并且 `GET http://47.102.112.10:6006/api/v1/logs/overview` 能返回 JSON。远程 6006 是前端入口，API 通过同源 `/api/...` 代理访问；不要把 `api_base_url` 改成本地 `6008`。
 
-当前远程 `/health` 和 `/openapi.json` 不作为必测健康检查：它们会落到前端页面或不可用路径。自动化可用 `/api/v1/logs/summary` 或轻量 `/api/v1/chat/conversations?limit=1` 做远程 API 预检。
+`/openapi.json` 不作为远程业务合同。自动化使用 `/health`、`/api/v1/logs/overview` 或轻量 `/api/v1/chat/conversations?limit=1` 做远程 API 预检。
 
 ## 安装环境依赖
 

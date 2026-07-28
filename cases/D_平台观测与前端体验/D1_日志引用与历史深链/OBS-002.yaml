@@ -1,40 +1,32 @@
-# 测什么：验证日志详情链路可从列表记录中提取 source/id 后打开详情，同时验证不存在的日志 id 会返回稳定错误 envelope。
-# 怎么断言：先断言列表接口 HTTP 200 且包含 records，并保存 records.0.source/id；再用保存值请求详情，断言 HTTP 200 且包含 record 和对应 source；最后请求固定不存在 id，断言 HTTP 404 且包含 error。
+# 测什么：验证入口 request_id 可反查请求时间线，并拒绝缺少关联 ID 的查询。
+# 怎么断言：业务请求使用固定 x-request-id；timeline 返回同一 ID 和 http_request；缺少 ID 返回 422 error。
 # 非规范输入：NOBS-001
 case_id: "OBS-002"
-title: "日志详情"
+title: "请求时间线"
 module: "api_contract"
 enabled: true
-description: "验证从日志列表获取 source/id 后可读取详情，并对不存在日志返回稳定错误。"
+description: "验证业务入口 request_id 可反查时间线，并拒绝缺少关联 ID 的查询。"
 steps:
-  -
-    name: "logs list"
-    action: "api_request"  # 动作：请求一条日志列表记录，为后续详情查询提取真实 source 和 id。
+  - name: "创建带 request_id 的业务请求"
+    action: "api_request"  # 动作：访问业务 API，并显式提供唯一入口 request_id。
     method: "GET"
-    path: "/api/v1/logs?limit=1&offset=0"
-    expected_status: 200  # 核验：日志列表取样必须返回 HTTP 200。
-    all_keywords:
-      - "records"  # 核验：响应体必须包含 records，后续才能从第一条记录取字段。
-    save_fields:
-      log_source: "records.0.source"  # 动作：保存第一条日志的 source，供详情接口路径变量使用。
-      log_id: "records.0.id"  # 动作：保存第一条日志的 id，供详情接口路径变量使用。
-  -
-    name: "logs detail"
-    action: "api_request"  # 动作：用上一步保存的 source/id 请求日志详情。
+    path: "/api/v1/chat/conversations?limit=1"
+    headers:
+      x-request-id: "automation_obs_timeline_002"
+    expected_status: 200
+    all_keywords: ["conversations"]
+  - name: "查询 request timeline"
+    action: "api_request"  # 动作：按入口 request_id 反查最多 200 条有序事件。
     method: "GET"
-    path: "/api/v1/logs/{{log_source}}/{{log_id}}"
-    expected_status: 200  # 核验：真实日志详情必须返回 HTTP 200。
-    all_keywords:
-      - "record"  # 核验：响应体必须包含详情记录字段 record。
-      - "{{log_source}}"  # 核验：响应体必须包含本轮保存的日志来源，确认详情与列表记录对应。
-  -
-    name: "logs detail missing"
-    action: "api_request"  # 动作：请求一个固定不存在的日志详情 id，覆盖异常查询场景。
+    path: "/api/v1/logs/timeline?request_id=automation_obs_timeline_002"
+    expected_status: 200
+    all_keywords: ["events", "automation_obs_timeline_002", "http_request"]
+  - name: "缺少 timeline id"
+    action: "api_request"  # 动作：不提供 request_id/conversation_id，验证严格参数合同。
     method: "GET"
-    path: "/api/v1/logs/app_log_records/0"
-    expected_status: 404  # 核验：不存在的日志详情必须返回 HTTP 404。
-    all_keywords:
-      - "error"  # 核验：错误响应必须包含 error，说明错误 envelope 稳定。
+    path: "/api/v1/logs/timeline"
+    expected_status: 422
+    all_keywords: ["error"]
 metadata:
   source_doc: "../测试方案.md"
   source_case: "OBS-002"
@@ -42,7 +34,6 @@ metadata:
   prefix: "OBS"
   section: "D1. 日志、引用与历史深链"
   nonstandard_inputs:
-    -
-      input_id: "NOBS-001"
-      input: "不存在的 log id、错误 source。"
-      assertion: "日志详情返回 404 或 error envelope。"
+    - input_id: "NOBS-001"
+      input: "timeline 不提供 ID 或同时提供 request_id/conversation_id。"
+      assertion: "返回 422 error envelope。"

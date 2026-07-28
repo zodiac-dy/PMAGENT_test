@@ -11,7 +11,7 @@ flowchart TB
   Input["输入层\n文字、图片、结构化题卡、历史会话"] --> API["API 与会话层\nFastAPI / ChatAdapter / UnifiedChatService"]
   API --> Router["核心编排层\n统一入口路由、AI诊室状态机"]
   Router --> Services["能力服务层\n普通对话、专业问答、验光解读、眼底图解读、问诊报告"]
-  Services --> Tools["知识与工具层\nRAG检索、QA题库、药物知识、OCR、DeepMyopia、材料卡"]
+  Services --> Tools["知识与工具层\nRAG检索、QA题库、药物知识、OCR、材料卡"]
   Tools --> Models["模型层\n轻量路由模型、主模型、OCR模型、眼底模型、报告模型"]
   Services --> Output["输出层\n科普回答、专业回答、验光报告、眼底报告、问诊报告"]
   API --> Store["存储与观测\nSQLite会话、上传材料、日志、LLM记录、trace"]
@@ -82,8 +82,6 @@ flowchart TB
 
 主要流程：
 
-- 调用 DeepMyopia 风险预测，生成模型侧风险信息。
-- 将风险预测结果作为上下文传给眼底图解读 agent。
 - 单眼生成眼底图报告，双眼合并成完整报告。
 - 再生成“家长速览”式摘要，和详细报告一起返回。
 
@@ -179,9 +177,9 @@ stateDiagram-v2
 | 专业问答 | `PMAGENT/app/services/professional_qa_service.py` | QA题库、RAG、药物检索、引用后处理和专业回答 |
 | QA题库 | `PMAGENT/app/services/professional_qa_qa_bank.py` | SQLite 题库加载、关键词召回、向量召回和融合排序 |
 | 验光解读 | `PMAGENT/app/services/autorefraction_service.py`, `PMAGENT/app/services/subjective_refraction_service.py` | 电脑验光 OCR/解读、主觉验光结构化解读 |
-| 眼底图解读 | `PMAGENT/app/services/fundus_service.py` | DeepMyopia 预测、单眼/双眼解读、摘要生成 |
+| 眼底图解读 | `PMAGENT/app/services/fundus_service.py` | 单眼/双眼解读、摘要生成 |
 | AI 诊室 | `PMAGENT/app/services/clinic_service.py`, `PMAGENT/app/domain/clinic.py` | 问诊状态机、题卡/材料卡、诊断图、报告生成 |
-| 工具层 | `PMAGENT/app/tools/` | 检索、药物、题卡、材料卡、眼底风险预测等 function tools |
+| 工具层 | `PMAGENT/app/tools/` | 检索、药物、题卡、材料卡等 function tools |
 | 报告渲染 | `PMAGENT/app/rendering/` | 问诊、验光、眼底、专业问答输出的 Markdown 渲染 |
 | 会话与存储 | `PMAGENT/app/session/`, `PMAGENT/app/api/services/*conversation_store.py` | 浏览器会话运行态、统一入口和 AI诊室 SQLite 历史 |
 | 可观测性 | `PMAGENT/app/observability/` | 应用日志、HTTP日志、LLM调用记录、trace mirror |

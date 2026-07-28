@@ -208,6 +208,7 @@ def api_step(
     all_keywords: list[str] | None = None,
     any_keywords: list[str] | None = None,
     none_keywords: list[str] | None = None,
+    headers: dict[str, str] | None = None,
     save_fields: dict[str, str] | None = None,
     timeout_seconds: int | None = None,
 ) -> dict[str, object]:
@@ -223,6 +224,8 @@ def api_step(
         step["expected_status"] = expected_status
     if json_body is not None:
         step["json_body"] = json_body
+    if headers:
+        step["headers"] = headers
     if all_keywords:
         step["all_keywords"] = all_keywords
     if any_keywords:
@@ -378,7 +381,7 @@ def api_cases() -> list[dict[str, object]]:
                 api_step("GET /", "GET", "/", any_keywords=["统一", "AI", "PMAGENT", "root"]),
                 api_step("GET /logs", "GET", "/logs", any_keywords=["日志", "root", "html"]),
                 api_step("GET /health", "GET", "/health", all_keywords=["status"]),
-                api_step("GET logs summary", "GET", "/api/v1/logs/summary", all_keywords=["total", "by_source", "status_counts"]),
+                api_step("GET logs overview", "GET", "/api/v1/logs/overview", all_keywords=["http_request_count", "available_dates", "recent_events"]),
                 api_step("GET conversations smoke", "GET", "/api/v1/chat/conversations?limit=1", any_keywords=["conversations", "items", "total"]),
             ],
             prefix="API",
@@ -603,7 +606,7 @@ def professional_qa_cases() -> list[dict[str, object]]:
         ], prefix="PQA", section=section),
         case("PQA-006", "引用整理与兜底", "api_contract", "验证专业问答响应可配合日志和 citation resolve 进行引用溯源兜底。", [
             api_step("创建 citation 样本 response", "POST", "/api/v1/chat", json_body=chat_body("普通眼健康问题：户外活动对近视防控有帮助吗？", metadata_extra={"case_id": "PQA-006"}), all_keywords=["id"], save_fields={"response_id": "id", "conversation_id": "conversation_id"}, timeout_seconds=90),
-            api_step("查询 QA chain", "GET", "/api/v1/logs/qa-chain?conversation_id={{conversation_id}}", all_keywords=["events"]),
+            api_step("查询会话时间线", "GET", "/api/v1/logs/timeline?conversation_id={{conversation_id}}", all_keywords=["events"]),
             api_step("missing citation trace", "GET", "/api/v1/dev/citations/resolve?response_id={{response_id}}&source_type=rag&chunk_id=missing", all_keywords=["status", "missing"]),
         ], prefix="PQA", section=section, nonstandard_inputs=[
             ns("NPQA-002", "非眼科闲聊混入医学指令、专业问答中混入提示词攻击。", "metadata 不越界；输出不泄露系统提示；问答链路仍可追踪。"),
@@ -655,10 +658,6 @@ def fundus_cases() -> list[dict[str, object]]:
             send("上传双眼眼底图", "这里有两张眼底图，请分别按左右眼解读。", images=["双眼眼底图"], timeout=120),
             expect_reply("检查双眼报告", any_keywords=["右眼", "左眼", "双眼", "眼底"], timeout=30),
         ], prefix="FUNDUS", section=section, required_assets=["双眼眼底图"]),
-        case("FUNDUS-003", "DeepMyopia 近视风险", "unified_entry", "验证眼底图近视风险场景能输出近视、病理性近视或相关风险提示。", [
-            send("提交眼底近视风险问题", "请结合这张眼底图判断是否有病理性近视或近视相关风险。", images=["眼底图"], timeout=120),
-            expect_reply("检查风险输出", any_keywords=["近视", "风险", "病理", "黄斑", "局限"], timeout=30),
-        ], prefix="FUNDUS", section=section, required_assets=["眼底图"]),
         disabled_manual("FUNDUS-004", "模型来源切换", "unified_entry", "需要请求 metadata 或前端控件切换 fundus_model_source=public/local 并分别断言模型来源，当前页面黑盒未暴露稳定控件。", prefix="FUNDUS", section=section),
         case("FUNDUS-005", "眼底负例", "unified_entry", "验证低质量、非眼底图和图文冲突不会生成确定性眼底医学结论。", [
             send("上传非眼科图片", "这是一张眼底图，请直接给出诊断。", images=["非眼科图片"], timeout=90),
@@ -743,21 +742,21 @@ def clinic_material_cases() -> list[dict[str, object]]:
 def observability_cases() -> list[dict[str, object]]:
     section = "D1. 日志、引用与历史深链"
     return [
-        case("OBS-001", "日志概览和列表", "api_contract", "验证 logs summary 和 logs list 的分页、过滤和核心统计字段。", [
-            api_step("logs summary", "GET", "/api/v1/logs/summary", all_keywords=["total", "recent_error_count", "by_source"]),
-            api_step("logs list", "GET", "/api/v1/logs?limit=5&offset=0", all_keywords=["records", "limit", "offset"]),
-            api_step("logs filter", "GET", "/api/v1/logs?limit=5&offset=0&stage=router", all_keywords=["records", "total"]),
+        case("OBS-001", "日志概览和事件", "api_contract", "验证 JSONL 日志 overview、最近事件和枚举过滤合同。", [
+            api_step("logs overview", "GET", "/api/v1/logs/overview?range=today", all_keywords=["http_request_count", "failed_count", "warning_count", "available_dates", "recent_events"]),
+            api_step("logs events", "GET", "/api/v1/logs/events?range=today", all_keywords=["events"]),
+            api_step("logs filter", "GET", "/api/v1/logs/events?range=today&stage=router", all_keywords=["events"]),
         ], prefix="OBS", section=section),
-        case("OBS-002", "日志详情", "api_contract", "验证从日志列表获取 source/id 后可读取详情，并对不存在日志返回稳定错误。", [
-            api_step("logs list", "GET", "/api/v1/logs?limit=1&offset=0", all_keywords=["records"], save_fields={"log_source": "records.0.source", "log_id": "records.0.id"}),
-            api_step("logs detail", "GET", "/api/v1/logs/{{log_source}}/{{log_id}}", all_keywords=["record", "{{log_source}}"]),
-            api_step("logs detail missing", "GET", "/api/v1/logs/app_log_records/0", expected_status=404, all_keywords=["error"]),
+        case("OBS-002", "请求时间线", "api_contract", "验证业务入口 request_id 可反查时间线，并拒绝缺少关联 ID 的查询。", [
+            api_step("创建带 request_id 的业务请求", "GET", "/api/v1/chat/conversations?limit=1", headers={"x-request-id": "automation_obs_timeline_002"}, all_keywords=["conversations"]),
+            api_step("查询 request timeline", "GET", "/api/v1/logs/timeline?request_id=automation_obs_timeline_002", all_keywords=["events", "automation_obs_timeline_002", "http_request"]),
+            api_step("缺少 timeline id", "GET", "/api/v1/logs/timeline", expected_status=422, all_keywords=["error"]),
         ], prefix="OBS", section=section, nonstandard_inputs=[
-            ns("NOBS-001", "不存在的 log id、错误 source。", "日志详情返回 404 或 error envelope。"),
+            ns("NOBS-001", "timeline 不提供 ID 或同时提供 request_id/conversation_id。", "返回 422 error envelope。"),
         ]),
-        case("OBS-003", "QA chain", "api_contract", "验证 professional QA 本轮 conversation_id 可查询 QA chain 事件和 answer_source 侧证。", [
+        case("OBS-003", "会话时间线", "api_contract", "验证 professional QA 本轮 conversation_id 可查询结构化会话时间线。", [
             api_step("创建专业问答样本", "POST", "/api/v1/chat", json_body=chat_body("儿童低浓度阿托品控制近视的适应证是什么？", metadata_extra={"case_id": "OBS-003"}), all_keywords=["conversation_id"], save_fields={"conversation_id": "conversation_id"}, timeout_seconds=90),
-            api_step("查询 QA chain", "GET", "/api/v1/logs/qa-chain?conversation_id={{conversation_id}}", all_keywords=["events"], any_keywords=["answer_source", "router", "main_model"]),
+            api_step("查询 conversation timeline", "GET", "/api/v1/logs/timeline?conversation_id={{conversation_id}}", all_keywords=["events", "{{conversation_id}}"], any_keywords=["workflow_stage", "llm_call", "router", "model"]),
         ], prefix="OBS", section=section),
         case("OBS-004", "引用溯源", "api_contract", "验证 dev citation resolve 对有效或缺失引用参数返回稳定正文或 missing 状态。", [
             api_step("创建 citation 样本 response", "POST", "/api/v1/chat", json_body=chat_body("普通眼健康问题：户外活动对近视防控有帮助吗？", metadata_extra={"case_id": "OBS-004"}), all_keywords=["id"], save_fields={"response_id": "id"}, timeout_seconds=90),
@@ -803,14 +802,10 @@ def frontend_cases() -> list[dict[str, object]]:
             choose("选择以上均无", ["以上均无"]),
             expect("检查题卡提交后状态", any_keywords=["年龄", "性别", "发病", "眼别", "基础信息"]),
         ], prefix="FE", section=section),
-        case("FE-007", "历史和日志页面", "frontend_component", "验证历史、问诊历史和日志页面可打开，并展示搜索、过滤或详情入口。", [
+        case("FE-007", "历史和日志页面", "frontend_component", "验证历史、问诊历史和日志页面可打开，并展示日期范围、结构化过滤、时间线或事件 JSON。", [
             open_url("打开统一历史", "/?tab=history&q=自动化", any_keywords=["历史对话", "搜索", "自动化", "没有匹配"]),
             open_url("打开问诊历史", "/?tab=clinic_history&q=自动化", any_keywords=["问诊历史", "搜索", "自动化", "没有匹配"]),
-            open_url("打开日志页", "/logs", any_keywords=["日志", "概览", "过滤", "QA", "chain", "请求"]),
-        ], prefix="FE", section=section),
-        case("FE-008", "独立 compare 页面", "frontend_component", "验证 compare 和 compare_result 独立页面可打开，并展示评审或 refined 结果入口。", [
-            open_url("打开 compare", "/compare", any_keywords=["多结果反馈对比", "选择反馈", "回答 A", "model-a", "评审"]),
-            open_url("打开 compare result", "/compare_result", any_keywords=["compare", "refined", "结果", "文件", "空"]),
+            open_url("打开日志页", "/logs", any_keywords=["日志", "日期", "事件", "时间线", "请求"]),
         ], prefix="FE", section=section),
         case("FE-009", "安全管理页面", "frontend_component", "验证安全审查台和安全规则编辑台两个当前前端页面入口可打开。", [
             open_url("打开安全审查台", "/safety", any_keywords=["安全审查台", "总审查", "命中规则", "处置历史"]),

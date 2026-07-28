@@ -1,5 +1,5 @@
-# 测什么：本 YAML 测试专业问答响应的日志追踪和 citation resolve 兜底链路，覆盖创建问答样本、查询 QA chain、解析缺失 citation。
-# 怎么断言：所有 API 步骤均断言 HTTP 200；创建样本要求响应包含 id 并保存 response_id/conversation_id；QA chain 查询要求响应包含 events；missing citation 解析要求响应同时包含 status 和 missing。
+# 测什么：本 YAML 测试专业问答响应的会话时间线和 citation resolve 兜底链路。
+# 怎么断言：创建样本保存 response_id/conversation_id；timeline 包含 events；missing citation 包含 status 和 missing。
 # 非规范输入：NPQA-002
 case_id: "PQA-006"
 title: "引用整理与兜底"
@@ -32,10 +32,10 @@ steps:
       conversation_id: "conversation_id"
     timeout_seconds: 90
   -
-    name: "查询 QA chain"
-    action: "api_request"  # 动作说明：GET /api/v1/logs/qa-chain 按 conversation_id 查询问答链路日志；断言 HTTP 200 且响应包含 events。
+    name: "查询会话时间线"
+    action: "api_request"  # 动作说明：按 conversation_id 查询结构化事件时间线。
     method: "GET"
-    path: "/api/v1/logs/qa-chain?conversation_id={{conversation_id}}"
+    path: "/api/v1/logs/timeline?conversation_id={{conversation_id}}"
     expected_status: 200
     all_keywords:
       - "events"

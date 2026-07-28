@@ -175,7 +175,7 @@ def test_api_load_step_collects_metrics_and_saved_fields(monkeypatch, tmp_path):
         name="并发指标采集",
         action="api_load_test",
         method="GET",
-        path="/api/v1/logs/summary",
+        path="/api/v1/logs/overview",
         warmup_requests=1,
         total_requests=4,
         concurrency=2,

@@ -4,7 +4,7 @@ case_id: "E1-012"
 title: "AI 诊室眼底材料卡单次与瞬时并发"
 module: "performance"
 enabled: true
-description: "测量 AI 诊室眼底材料卡、DeepMyopia 预测和眼底材料解读链路的单次响应时间，并验证 10 个用户同时提交眼底图时的基础承载能力。"
+description: "测量 AI 诊室眼底材料卡和眼底材料解读链路的单次响应时间，并验证 10 个用户同时提交眼底图时的基础承载能力。"
 required_assets:
   - "双眼眼底图"
 steps:
@@ -133,4 +133,4 @@ metadata:
   prefix: "E1"
   section: "E1. 单组件瞬时请求"
   load_profile: "clinic_fundus_material_single_and_instant_10"
-  bottleneck_dimension: "诊室眼底材料卡 + DeepMyopia + 眼底解读组件"
+  bottleneck_dimension: "诊室眼底材料卡 + 眼底解读组件"
