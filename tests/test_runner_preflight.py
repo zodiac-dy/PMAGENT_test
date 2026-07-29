@@ -5,7 +5,7 @@ from pathlib import Path
 
 from framework.assets import ResolvedAssets, resolve_case_assets
 from framework.config import load_config
-from framework.models import CaseSpec, StepRecord, StepSpec
+from framework.models import CaseSpec, MultipartFileSpec, StepRecord, StepSpec
 from framework.preflight import PreflightError, assert_target_reachable
 from framework.reporting import _detail_html
 from framework.runner import TestRunner
@@ -36,6 +36,103 @@ def test_missing_user_asset_skips_case_without_opening_browser(tmp_path):
     assert result.status == "skipped"
     assert "缺少测试资源" in result.skip_reason
     assert list(output.iterdir()) == []
+
+
+def test_database_case_is_skipped_until_explicitly_enabled(tmp_path):
+    config = load_config(ROOT / "automation_test_config.yaml")
+    case = CaseSpec(
+        case_id="API-998",
+        title="数据库开关测试",
+        module="api_contract",
+        description="验证数据库专用测试在未显式授权时不会向目标发起任何业务数据库请求。",
+        requires_database=True,
+        steps=[
+            StepSpec(
+                name="读取患者列表",
+                action="api_request",
+                path="/api/v1/patients",
+            )
+        ],
+    )
+
+    result = TestRunner(ROOT, config, tmp_path)._run_with_retries(case)
+
+    assert result.status == "skipped"
+    assert "database_testing.enabled" in (result.skip_reason or "")
+
+
+def test_database_case_uses_configured_development_profile(monkeypatch, tmp_path):
+    config = load_config(ROOT / "automation_test_config.yaml")
+    config.database_testing.enabled = True
+    config.database_testing.development_profile = "family-b-parent-1"
+    runner = TestRunner(ROOT, config, tmp_path)
+    case = CaseSpec(
+        case_id="API-997",
+        title="数据库身份请求头测试",
+        module="api_contract",
+        description="验证数据库专用 API 用例会使用配置中的开发测试身份，而不是依赖隐式默认身份。",
+        requires_database=True,
+        steps=[
+            StepSpec(
+                name="读取数据库上下文",
+                action="api_request",
+                path="/api/v1/dev/database-context",
+                expected_status=200,
+            )
+        ],
+    )
+
+    def fake_send_api_request(**kwargs):
+        assert kwargs["headers"]["X-PMagent-Dev-Profile"] == "family-b-parent-1"
+        return 200, "application/json", "{}"
+
+    monkeypatch.setattr(runner, "_send_api_request", fake_send_api_request)
+    result = runner._run_api_once(case, 1, ResolvedAssets())
+
+    assert result.status == "passed"
+
+
+def test_api_request_encodes_multipart_asset_without_json_body(monkeypatch, tmp_path):
+    config = load_config(ROOT / "automation_test_config.yaml")
+    runner = TestRunner(ROOT, config, tmp_path)
+    image_path = tmp_path / "fixture.png"
+    image_path.write_bytes(b"not-a-real-image")
+
+    def fake_send_api_request(**kwargs):
+        assert kwargs["json_body"] is None
+        assert kwargs["headers"]["Content-Type"].startswith("multipart/form-data; boundary=")
+        assert b'name="patient_id"' in kwargs["body_bytes"]
+        assert b'name="file"; filename="invalid.txt"' in kwargs["body_bytes"]
+        assert b"not-a-real-image" in kwargs["body_bytes"]
+        return 400, "application/json", '{"error":{"code":"invalid_asset_media_type"}}'
+
+    monkeypatch.setattr(runner, "_send_api_request", fake_send_api_request)
+    step = StepSpec(
+        name="非图片 multipart 上传",
+        action="api_request",
+        method="POST",
+        path="/api/v1/assets",
+        form_fields={"patient_id": "patient-1", "kind": "fundus"},
+        multipart_file=MultipartFileSpec(
+            field="file",
+            asset="上传图片",
+            filename="invalid.txt",
+            media_type="text/plain",
+        ),
+        expected_status=400,
+        all_keywords=["invalid_asset_media_type"],
+    )
+
+    record, saved = runner._execute_api_step(
+        step,
+        1,
+        ResolvedAssets(images={"上传图片": [image_path]}),
+        {},
+    )
+
+    assert record.status == "passed"
+    assert saved == {}
+    assert record.input["multipart"]["file"]["asset"] == "上传图片"
 
 
 def test_runtime_variables_are_not_treated_as_test_assets():

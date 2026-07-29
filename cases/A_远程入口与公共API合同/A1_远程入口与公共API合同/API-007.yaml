@@ -1,0 +1,103 @@
+# 测什么：验证启用业务数据库时，患者中心相关只读接口、输入校验和资产上传前的媒体类型校验保持稳定。
+# 怎么断言：该用例只读取数据或提交会在持久化前被拒绝的非法请求，不创建患者、资产、记忆或分析任务。
+case_id: "API-007"
+title: "患者中心与资产安全合同"
+module: "api_contract"
+enabled: true
+requires_database: true
+description: "验证业务数据库模式下的患者中心查询、输入校验和资产上传安全边界，不产生不可清理的业务数据。"
+steps:
+  -
+    name: "读取数据库开发上下文"
+    action: "api_request"
+    method: "GET"
+    path: "/api/v1/dev/database-context"
+    expected_status: 200
+    all_keywords:
+      - "enabled"
+      - "status"
+      - "profiles"
+  -
+    name: "读取当前身份患者列表"
+    action: "api_request"
+    method: "GET"
+    path: "/api/v1/patients"
+    expected_status: 200
+  -
+    name: "患者创建参数校验"
+    action: "api_request"
+    method: "POST"
+    path: "/api/v1/patients"
+    expected_status: 422
+    json_body:
+      display_name: ""
+    all_keywords:
+      - "error"
+      - "validation_error"
+  -
+    name: "读取不存在患者的业务结果"
+    action: "api_request"
+    method: "GET"
+    path: "/api/v1/results?patient_id=00000000-0000-4000-8000-000000000099"
+    expected_status: 200
+  -
+    name: "读取不存在患者的长期记忆"
+    action: "api_request"
+    method: "GET"
+    path: "/api/v1/memories?patient_id=00000000-0000-4000-8000-000000000099"
+    expected_status: 200
+  -
+    name: "长期记忆参数校验"
+    action: "api_request"
+    method: "POST"
+    path: "/api/v1/memories?patient_id=00000000-0000-4000-8000-000000000099"
+    expected_status: 422
+    json_body:
+      memory_key: ""
+      content: ""
+    all_keywords:
+      - "error"
+      - "validation_error"
+  -
+    name: "图片分析任务参数校验"
+    action: "api_request"
+    method: "POST"
+    path: "/api/v1/analysis-tasks"
+    expected_status: 422
+    json_body:
+      patient_id: "not-a-uuid"
+      kind: "fundus"
+      asset_id: "not-a-uuid"
+      idempotency_key: "automation-invalid-analysis-task"
+    all_keywords:
+      - "error"
+      - "validation_error"
+  -
+    name: "拒绝非图片资产上传"
+    action: "api_request"
+    method: "POST"
+    path: "/api/v1/assets"
+    form_fields:
+      patient_id: "00000000-0000-4000-8000-000000000099"
+      kind: "fundus"
+    multipart_file:
+      field: "file"
+      asset: "非眼科图片"
+      filename: "automation-invalid-media.txt"
+      media_type: "text/plain"
+    expected_status: 400
+    all_keywords:
+      - "error"
+      - "invalid_asset_media_type"
+metadata:
+  source_doc: "../测试方案.md"
+  source_case: "API-007"
+  coverage: "automated"
+  prefix: "API"
+  section: "A. 远程入口与公共 API 合同"
+  execution_guard: "requires_database；默认跳过，需显式启用 database_testing.enabled"
+  nonstandard_inputs:
+    -
+      input_id: "NAPI-004"
+      input: "空患者姓名、空长期记忆、非法 UUID、以 text/plain 上传本地图片样本。"
+      assertion: "请求在任何持久化前返回统一 error envelope，不创建患者、记忆、任务或资产。"

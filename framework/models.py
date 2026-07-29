@@ -90,6 +90,15 @@ class ExecutionConfig(StrictModel):
     workers: int = Field(default=1, ge=1, le=8)
 
 
+class DatabaseTestingConfig(StrictModel):
+    """Explicit opt-in settings for cases that require PMAGENT's dev database."""
+
+    enabled: bool = False
+    development_profile: str = Field(
+        default="family-a-parent-1", min_length=1, max_length=120
+    )
+
+
 class SampleSourceConfig(StrictModel):
     path: str
     count: int = Field(ge=0)
@@ -128,6 +137,7 @@ class AppConfig(StrictModel):
     case_directories: Dict[str, bool] = Field(default_factory=dict)
     selection: SelectionConfig = Field(default_factory=SelectionConfig)
     execution: ExecutionConfig = Field(default_factory=ExecutionConfig)
+    database_testing: DatabaseTestingConfig = Field(default_factory=DatabaseTestingConfig)
     data: DataConfig = Field(default_factory=DataConfig)
     reporting: ReportingConfig = Field(default_factory=ReportingConfig)
 
@@ -149,6 +159,13 @@ StepAction = Literal[
 ]
 
 
+class MultipartFileSpec(StrictModel):
+    field: str = Field(min_length=1)
+    asset: str = Field(min_length=1)
+    filename: Optional[str] = None
+    media_type: str = Field(default="application/octet-stream", min_length=1)
+
+
 class StepSpec(StrictModel):
     name: str
     action: StepAction
@@ -165,6 +182,8 @@ class StepSpec(StrictModel):
     method: Optional[Literal["GET", "POST", "PUT", "PATCH", "DELETE"]] = None
     path: Optional[str] = None
     json_body: Optional[Dict[str, Any]] = None
+    form_fields: Dict[str, Any] = Field(default_factory=dict)
+    multipart_file: Optional[MultipartFileSpec] = None
     headers: Dict[str, str] = Field(default_factory=dict)
     request_steps: List[Dict[str, Any]] = Field(default_factory=list)
     request_variants: List[Dict[str, Any]] = Field(default_factory=list)
@@ -192,6 +211,12 @@ class StepSpec(StrictModel):
             raise ValueError("open_url 步骤需要 text")
         if self.action == "api_request" and not self.path:
             raise ValueError(f"{self.action} 步骤需要 path")
+        if self.action != "api_request" and (self.form_fields or self.multipart_file):
+            raise ValueError("multipart 请求字段只能用于 api_request 步骤")
+        if self.json_body is not None and (self.form_fields or self.multipart_file):
+            raise ValueError("json_body 不能与 multipart 请求字段同时填写")
+        if self.form_fields and self.multipart_file is None:
+            raise ValueError("form_fields 需要同时填写 multipart_file")
         if self.action == "api_load_test":
             if not (self.path or self.request_steps or self.request_variants):
                 raise ValueError("api_load_test 步骤需要 path、request_steps 或 request_variants")
@@ -252,6 +277,7 @@ class CaseSpec(StrictModel):
         "manual_acceptance",
     ]
     enabled: bool = True
+    requires_database: bool = False
     description: str = Field(min_length=20)
     required_assets: List[str] = Field(default_factory=list)
     concurrency_levels: List[int] = Field(default_factory=list)

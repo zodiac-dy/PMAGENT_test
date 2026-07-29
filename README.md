@@ -110,6 +110,18 @@ selection:
   exclude_cases: []
 ```
 
-测试资源路径也在 `automation_test_config.yaml` 中配置。case 只在 `required_assets`、`steps[].images` 或文本占位符里写自己需要的类别资源键，例如 `散瞳电脑验光`、`非散瞳电脑验光`、`眼底图` 或 `非眼科图片`；程序按 `data.testsets.*.samples` 中每类配置的 `path` 和 `count` 抽样。缺少资源的用例会被标记为 `SKIPPED`，不会影响其他用例执行。
+测试资源路径也在 `automation_test_config.yaml` 中配置。case 只在 `required_assets`、`steps[].images`、`steps[].multipart_file.asset` 或文本占位符里写自己需要的类别资源键，例如 `散瞳电脑验光`、`非散瞳电脑验光`、`眼底图` 或 `非眼科图片`；程序按 `data.testsets.*.samples` 中每类配置的 `path` 和 `count` 抽样。缺少资源的用例会被标记为 `SKIPPED`，不会影响其他用例执行。
+
+### 数据库专用用例
+
+`API-007` 覆盖患者中心和资产上传的数据库模式合同。它默认跳过；仅在本地开发数据库已就绪时，才在配置中显式打开：
+
+```yaml
+database_testing:
+  enabled: true
+  development_profile: family-a-parent-1
+```
+
+框架会为该用例添加 `X-PMagent-Dev-Profile` 请求头。该用例只读取数据或发送会在持久化前被拒绝的非法请求，不创建患者、资产、长期记忆或分析任务；不要对公网或生产目标启用此开关。
 
 开发者维护说明见 [项目说明.md](项目说明.md)；每个测试 case 的含义见对应 `cases/` 一级模块目录下的 `测试方案.md`。

@@ -51,6 +51,11 @@ execution:
   stop_on_failure: false
   workers: 4
 
+# 数据库专用用例默认跳过，避免误连非本地环境。启用后会自动携带该开发身份请求头。
+database_testing:
+  enabled: false
+  development_profile: family-a-parent-1
+
 data:
   testsets:
     refraction:

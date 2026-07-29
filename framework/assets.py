@@ -103,12 +103,18 @@ def _referenced_asset_keys(
             _append_unique(keys, key)
         for key in step.groundtruth_assets:
             _append_unique(keys, key)
+        if step.multipart_file is not None:
+            _append_unique(keys, step.multipart_file.asset)
         for key in _placeholder_asset_keys(
             step.text, configured_asset_keys, runtime_variable_names
         ):
             _append_unique(keys, key)
         for key in _placeholder_asset_keys(
             step.json_body, configured_asset_keys, runtime_variable_names
+        ):
+            _append_unique(keys, key)
+        for key in _placeholder_asset_keys(
+            step.form_fields, configured_asset_keys, runtime_variable_names
         ):
             _append_unique(keys, key)
         for key in _placeholder_asset_keys(

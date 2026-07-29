@@ -12,6 +12,7 @@ from typing import Any, Dict, List
 from urllib.error import HTTPError
 from urllib.parse import quote, urljoin, urlparse, urlsplit, urlunsplit
 from urllib.request import Request, urlopen
+from uuid import uuid4
 
 from playwright.sync_api import sync_playwright
 
@@ -91,6 +92,12 @@ class TestRunner:
         )
 
     def _run_once(self, case: CaseSpec, attempt: int) -> CaseResult:
+        if case.requires_database and not self.config.database_testing.enabled:
+            return self._skipped(
+                case,
+                attempt,
+                "数据库专用用例未启用：请在 database_testing.enabled 中显式开启。",
+            )
         assets = resolve_case_assets(case, self.config, self.project_root)
         if assets.missing:
             reason = "缺少测试资源：" + "；".join(assets.missing)
@@ -208,7 +215,11 @@ class TestRunner:
                         )
                     else:
                         record, saved = self._execute_api_step(
-                            step, index, assets, variables
+                            step,
+                            index,
+                            assets,
+                            variables,
+                            extra_headers=self._database_headers(case),
                         )
                     step_records.append(record)
                     variables.update(saved)
@@ -444,6 +455,7 @@ class TestRunner:
         index: int,
         assets: ResolvedAssets,
         variables: Dict[str, object],
+        extra_headers: Dict[str, str] | None = None,
     ) -> tuple[StepRecord, Dict[str, object]]:
         started_at = local_timestamp()
         started = time.monotonic()
@@ -452,29 +464,50 @@ class TestRunner:
         output = ""
         timeout = step.timeout_seconds or self.config.execution.timeout_seconds
         try:
-            method = step.method or ("POST" if step.json_body is not None else "GET")
+            method = step.method or (
+                "POST"
+                if step.json_body is not None or step.multipart_file is not None
+                else "GET"
+            )
             path = self._expand_api_text(step.path or "", assets, variables)
             url = self._api_url(path)
             body = self._expand_api_value(step.json_body, assets, variables)
+            form_fields = self._expand_api_value(step.form_fields, assets, variables)
             headers = {
                 "User-Agent": "PMAGENT automation API case",
                 "Accept": "application/json, text/event-stream, */*",
                 **step.headers,
             }
+            if extra_headers:
+                for name, value in extra_headers.items():
+                    headers.setdefault(name, value)
+            body_bytes = None
             if body is not None:
                 headers.setdefault("Content-Type", "application/json")
+            elif step.multipart_file is not None:
+                body_bytes, content_type, multipart_input = self._encode_multipart_request(
+                    form_fields=form_fields,
+                    file_spec=step.multipart_file,
+                    assets=assets,
+                )
+                headers.setdefault("Content-Type", content_type)
+            else:
+                multipart_input = None
             inputs = {
                 "method": method,
                 "url": url,
                 "headers": headers,
                 "json_body": body,
             }
+            if multipart_input is not None:
+                inputs["multipart"] = multipart_input
             status_code, content_type, raw_body = self._send_api_request(
                 method=method,
                 url=url,
                 headers=headers,
                 json_body=body,
                 timeout_seconds=timeout,
+                body_bytes=body_bytes,
             )
             parsed_body = self._parse_api_body(raw_body)
             output = self._format_api_output(
@@ -561,6 +594,64 @@ class TestRunner:
                 error=f"{type(exc).__name__}: {exc}",
             )
             raise StepExecutionError(record) from exc
+
+    def _database_headers(self, case: CaseSpec) -> Dict[str, str]:
+        if not case.requires_database:
+            return {}
+        return {
+            "X-PMagent-Dev-Profile": self.config.database_testing.development_profile
+        }
+
+    def _encode_multipart_request(
+        self,
+        *,
+        form_fields: object,
+        file_spec,
+        assets: ResolvedAssets,
+    ) -> tuple[bytes, str, Dict[str, object]]:
+        if not isinstance(form_fields, dict):
+            raise AssertionError("multipart form_fields 必须展开为对象")
+        paths = assets.images.get(file_spec.asset, [])
+        if not paths:
+            raise AssertionError(f"multipart 文件资源不可用：{file_spec.asset}")
+        file_path = paths[0]
+        filename = file_spec.filename or file_path.name
+        boundary = f"----PMAGENTAutomation{uuid4().hex}"
+        chunks: List[bytes] = []
+
+        def append_text(value: str) -> None:
+            chunks.append(value.encode("utf-8"))
+
+        for field_name, value in form_fields.items():
+            append_text(f"--{boundary}\r\n")
+            append_text(
+                f'Content-Disposition: form-data; name="{field_name}"\r\n\r\n'
+            )
+            append_text(str(value))
+            append_text("\r\n")
+
+        append_text(f"--{boundary}\r\n")
+        append_text(
+            "Content-Disposition: form-data; "
+            f'name="{file_spec.field}"; filename="{filename}"\r\n'
+        )
+        append_text(f"Content-Type: {file_spec.media_type}\r\n\r\n")
+        chunks.append(file_path.read_bytes())
+        append_text("\r\n")
+        append_text(f"--{boundary}--\r\n")
+        return (
+            b"".join(chunks),
+            f"multipart/form-data; boundary={boundary}",
+            {
+                "fields": form_fields,
+                "file": {
+                    "field": file_spec.field,
+                    "asset": file_spec.asset,
+                    "filename": filename,
+                    "media_type": file_spec.media_type,
+                },
+            },
+        )
 
     def _execute_single_load_request(
         self,

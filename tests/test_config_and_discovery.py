@@ -73,7 +73,7 @@ def test_environment_target_selects_configured_profile():
 
 def test_discovers_static_yaml_cases_with_unique_ids():
     cases = discover_cases(ROOT / "cases")
-    assert len(cases) == 63
+    assert len(cases) == 65
     assert len({case.case_id for case in cases}) == len(cases)
     assert {case.module for case in cases} == {
         "api_contract",
@@ -192,13 +192,14 @@ def test_cases_do_not_reference_removed_non_clinic_api_paths():
 def test_static_cases_match_manual_plan_numbering():
     cases = discover_cases(ROOT / "cases")
     expected_ids = [
-        *(f"API-{index:03d}" for index in range(1, 7)),
+        *(f"API-{index:03d}" for index in range(1, 8)),
         *(f"CL-{index:03d}" for index in range(1, 6)),
         *(f"CM-{index:03d}" for index in range(1, 6)),
         *(f"E1-{index:03d}" for index in range(1, 13)),
         "E2-001",
         *(f"FE-{index:03d}" for index in range(1, 8)),
         "FE-009",
+        "FE-010",
         "FUNDUS-001",
         "FUNDUS-002",
         "FUNDUS-004",
@@ -254,6 +255,16 @@ def test_required_assets_resolve_sampled_resources():
     )
     refraction_check = assert_groundtruth(refraction_text, ["主觉验光"], assets)
     assert refraction_check and refraction_check[0].passed
+
+
+def test_multipart_file_asset_is_discovered_from_case_spec():
+    config = load_config(ROOT / "automation_test_config.yaml")
+    cases = {case.case_id: case for case in discover_cases(ROOT / config.cases_root)}
+
+    assets = resolve_case_assets(cases["API-007"], config, ROOT)
+
+    assert assets.missing == []
+    assert assets.images["非眼科图片"][0].is_file()
 
 
 def test_api_image_placeholders_expand_to_base64_and_data_url(tmp_path):
