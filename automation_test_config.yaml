@@ -15,17 +15,17 @@ cases_root: cases
 
 # cases/ 下每个包含 YAML 用例的目录总开关；目录为 true 后，才会继续判断单个 case 的 enabled。
 case_directories:
-  A_远程入口与公共API合同/A1_远程入口与公共API合同: false
-  B_统一入口完整能力/B1_统一入口路由上下文与历史: false
-  B_统一入口完整能力/B2_专业问答RAG与工具链: false
-  B_统一入口完整能力/B3_验光解读: false
-  B_统一入口完整能力/B4_眼底图解读: false
-  C_AI诊室完整流程/C1_AI诊室会话与状态推进: false
-  C_AI诊室完整流程/C2_AI诊室材料报告与历史: false
-  D_平台观测与前端体验/D1_日志引用与历史深链: false
-  D_平台观测与前端体验/D2_前端页面体验: false
+  A_远程入口与公共API合同/A1_远程入口与公共API合同: true
+  B_统一入口完整能力/B1_统一入口路由上下文与历史: true
+  B_统一入口完整能力/B2_专业问答RAG与工具链: true
+  B_统一入口完整能力/B3_验光解读: true
+  B_统一入口完整能力/B4_眼底图解读: true
+  C_AI诊室完整流程/C1_AI诊室会话与状态推进: true
+  C_AI诊室完整流程/C2_AI诊室材料报告与历史: true
+  D_平台观测与前端体验/D1_日志引用与历史深链: true
+  D_平台观测与前端体验/D2_前端页面体验: true
   E_系统并发压力测试/E1_单组件瞬时请求: false
-  E_系统并发压力测试/E2_综合时延: true
+  E_系统并发压力测试/E2_综合时延: false
 
 selection:
   # all：自动发现并执行全部 enabled: true 的静态用例；manual 覆盖用例默认不启用。
@@ -51,9 +51,10 @@ execution:
   stop_on_failure: false
   workers: 4
 
-# 数据库专用用例默认跳过，避免误连非本地环境。启用后会自动携带该开发身份请求头。
+# 当前 local PMAGENT 已启用 PostgreSQL；数据库测试开启后，API 请求会使用该开发身份，
+# 并自动发现一个患者档案补齐数据库模式所需的患者范围。切换 remote 前请关闭此开关。
 database_testing:
-  enabled: false
+  enabled: true
   development_profile: family-a-parent-1
 
 data:

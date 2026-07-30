@@ -9,10 +9,61 @@ from framework.models import CaseSpec, MultipartFileSpec, StepRecord, StepSpec
 from framework.preflight import PreflightError, assert_target_reachable
 from framework.reporting import _detail_html
 from framework.runner import TestRunner
+from framework.page import PMAgentPage
 from framework.utils import unique_output_dir
 
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+class _FakeLocator:
+    def __init__(self, text="", visible=True):
+        self.text = text
+        self.visible = visible
+
+    def count(self):
+        return 1 if self.text or self.visible else 0
+
+    def nth(self, _index):
+        return self
+
+    def is_visible(self):
+        return self.visible
+
+    def inner_text(self):
+        return self.text
+
+
+class _FakePage:
+    def __init__(self, error_text):
+        self.error_locator = _FakeLocator(error_text)
+
+    def locator(self, selector):
+        assert selector == 'main [class~="text-red-700"]'
+        return self.error_locator
+
+    def get_by_test_id(self, test_id):
+        if test_id == "chat-message-assistant":
+            return _FakeLocator(text="", visible=False)
+        raise AssertionError(f"unexpected test id: {test_id}")
+
+    def wait_for_timeout(self, _milliseconds):
+        raise AssertionError("error responses should return without polling")
+
+
+def test_browser_wait_accepts_new_visible_error_response():
+    page = object.__new__(PMAgentPage)
+    page.page = _FakePage("请求被安全审查拦截")
+    page.main_text = lambda: "发送内容\n请求被安全审查拦截"
+
+    output = page.wait_for_new_assistant(
+        before_count=0,
+        before_text="发送内容",
+        timeout_seconds=1,
+        before_error_text="",
+    )
+
+    assert "请求被安全审查拦截" in output
 
 
 def test_missing_user_asset_skips_case_without_opening_browser(tmp_path):
@@ -40,6 +91,7 @@ def test_missing_user_asset_skips_case_without_opening_browser(tmp_path):
 
 def test_database_case_is_skipped_until_explicitly_enabled(tmp_path):
     config = load_config(ROOT / "automation_test_config.yaml")
+    config.database_testing.enabled = False
     case = CaseSpec(
         case_id="API-998",
         title="数据库开关测试",
@@ -92,6 +144,84 @@ def test_database_case_uses_configured_development_profile(monkeypatch, tmp_path
     assert result.status == "passed"
 
 
+def test_database_context_is_injected_for_scoped_api_without_case_flag(
+    monkeypatch, tmp_path
+):
+    config = load_config(ROOT / "automation_test_config.yaml")
+    config.database_testing.enabled = True
+    config.database_testing.development_profile = "family-b-parent-1"
+    runner = TestRunner(ROOT, config, tmp_path)
+    calls = []
+
+    def fake_send_api_request(**kwargs):
+        calls.append(kwargs)
+        assert kwargs["headers"]["X-PMagent-Dev-Profile"] == "family-b-parent-1"
+        if kwargs["url"].endswith("/api/v1/patients"):
+            return 200, "application/json", '[{"id":"patient-1"}]'
+        assert kwargs["url"].endswith("/api/v1/chat")
+        assert kwargs["json_body"]["patient_id"] == "patient-1"
+        assert kwargs["json_body"]["idempotency_key"].startswith("automation-")
+        return 200, "application/json", '{"id":"resp-1","ok":true}'
+
+    monkeypatch.setattr(runner, "_send_api_request", fake_send_api_request)
+    step = StepSpec(
+        name="数据库模式统一聊天上下文",
+        action="api_request",
+        method="POST",
+        path="/api/v1/chat",
+        json_body={"input": [{"role": "user", "content": []}]},
+        expected_status=200,
+    )
+
+    record, saved = runner._execute_api_step(step, 1, ResolvedAssets(), {})
+
+    assert record.status == "passed"
+    assert saved == {}
+    assert len(calls) == 2
+    assert record.input["json_body"]["patient_id"] == "patient-1"
+
+
+def test_database_context_adds_patient_query_without_overwriting_explicit_scope(
+    monkeypatch, tmp_path
+):
+    config = load_config(ROOT / "automation_test_config.yaml")
+    config.database_testing.enabled = True
+    runner = TestRunner(ROOT, config, tmp_path)
+    calls = []
+
+    def fake_send_api_request(**kwargs):
+        calls.append(kwargs)
+        if kwargs["url"].endswith("/api/v1/patients"):
+            return 200, "application/json", '[{"id":"patient-1"}]'
+        return 200, "application/json", '{"conversations":[]}'
+
+    monkeypatch.setattr(runner, "_send_api_request", fake_send_api_request)
+    step = StepSpec(
+        name="数据库模式历史查询上下文",
+        action="api_request",
+        method="GET",
+        path="/api/v1/chat/conversations?limit=1&q=夜间眯眼",
+        expected_status=200,
+    )
+
+    record, _ = runner._execute_api_step(step, 1, ResolvedAssets(), {})
+
+    assert record.status == "passed"
+    assert "limit=1" in record.input["url"]
+    assert "q=%E5%A4%9C%E9%97%B4%E7%9C%AF%E7%9C%BC" in record.input["url"]
+    assert "patient_id=patient-1" in record.input["url"]
+
+    explicit_step = step.model_copy(
+        update={"path": "/api/v1/chat/conversations?patient_id=explicit-patient"}
+    )
+    explicit_record, _ = runner._execute_api_step(
+        explicit_step, 1, ResolvedAssets(), {}
+    )
+    assert explicit_record.status == "passed"
+    assert "patient_id=explicit-patient" in explicit_record.input["url"]
+    assert len(calls) == 3
+
+
 def test_api_request_encodes_multipart_asset_without_json_body(monkeypatch, tmp_path):
     config = load_config(ROOT / "automation_test_config.yaml")
     runner = TestRunner(ROOT, config, tmp_path)
@@ -133,6 +263,33 @@ def test_api_request_encodes_multipart_asset_without_json_body(monkeypatch, tmp_
     assert record.status == "passed"
     assert saved == {}
     assert record.input["multipart"]["file"]["asset"] == "上传图片"
+
+
+def test_api_request_json_body_does_not_require_multipart_input(monkeypatch, tmp_path):
+    config = load_config(ROOT / "automation_test_config.yaml")
+    runner = TestRunner(ROOT, config, tmp_path)
+
+    def fake_send_api_request(**kwargs):
+        assert kwargs["json_body"] == {"message": "hello"}
+        assert kwargs["body_bytes"] is None
+        return 200, "application/json", '{"ok":true}'
+
+    monkeypatch.setattr(runner, "_send_api_request", fake_send_api_request)
+    step = StepSpec(
+        name="JSON 请求不应读取 multipart 输入",
+        action="api_request",
+        method="POST",
+        path="/api/v1/test",
+        json_body={"message": "hello"},
+        expected_status=200,
+        all_keywords=["ok"],
+    )
+
+    record, saved = runner._execute_api_step(step, 1, ResolvedAssets(), {})
+
+    assert record.status == "passed"
+    assert "multipart" not in record.input
+    assert saved == {}
 
 
 def test_runtime_variables_are_not_treated_as_test_assets():
@@ -443,6 +600,7 @@ def test_load_summary_stays_compact_for_thousands_of_failures(tmp_path):
 
 def test_api_load_step_runs_independent_request_sequences(monkeypatch, tmp_path):
     config = load_config(ROOT / "automation_test_config.yaml")
+    config.database_testing.enabled = False
     runner = TestRunner(ROOT, config, tmp_path)
     lock = threading.Lock()
     active = 0
@@ -650,6 +808,7 @@ def test_case_concurrency_levels_continue_after_a_failed_stage(monkeypatch, tmp_
 
 def test_api_load_step_prepares_image_requests_before_burst(monkeypatch, tmp_path):
     config = load_config(ROOT / "automation_test_config.yaml")
+    config.database_testing.enabled = False
     runner = TestRunner(ROOT, config, tmp_path)
     image_path = tmp_path / "fundus.png"
     image_path.write_bytes(b"prepared-image")
@@ -809,6 +968,7 @@ def test_load_step_comparison_marks_failed_burst_invalid(tmp_path):
 
 def test_api_load_step_reports_mixed_request_variants(monkeypatch, tmp_path):
     config = load_config(ROOT / "automation_test_config.yaml")
+    config.database_testing.enabled = False
     runner = TestRunner(ROOT, config, tmp_path)
     seen_variants = []
 
@@ -875,6 +1035,7 @@ def test_api_load_step_reports_mixed_request_variants(monkeypatch, tmp_path):
 
 def test_api_load_step_reports_professional_stream_milestones(monkeypatch, tmp_path):
     config = load_config(ROOT / "automation_test_config.yaml")
+    config.database_testing.enabled = False
     runner = TestRunner(ROOT, config, tmp_path)
 
     def fake_send_sse_api_request(**kwargs):

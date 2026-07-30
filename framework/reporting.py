@@ -256,7 +256,7 @@ def _assertions_html(assertions) -> str:
         )
     return (
         "<h3>断言</h3><table><thead><tr><th>状态</th><th>类型</th>"
-        "<th>期望</th><th>缺失/实际状态</th><th>禁用命中</th></tr></thead>"
+        "<th>期望</th><th>缺失/实际</th><th>禁用命中</th></tr></thead>"
         f"<tbody>{''.join(rows)}</tbody></table>"
     )
 

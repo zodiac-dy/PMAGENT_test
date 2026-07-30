@@ -56,6 +56,15 @@ class LoadTestExecutor:
                 "Accept": "application/json, text/event-stream, */*",
                 **step.headers,
             }
+            for name, value in self._runner._database_headers().items():
+                headers.setdefault(name, value)
+            url, body, _ = self._runner._prepare_database_request(
+                path=path,
+                url=url,
+                body=body,
+                form_fields={},
+                timeout_seconds=timeout,
+            )
             if body is not None:
                 headers.setdefault("Content-Type", "application/json")
             expected_statuses = (
@@ -205,8 +214,7 @@ class LoadTestExecutor:
             failures = [record for record in assertions if not record.passed]
             if failures:
                 details = "; ".join(
-                    f"{record.kind}: missing={record.missing}, "
-                    f"forbidden={record.found_forbidden}"
+                    self._runner._assertion_failure_detail(record)
                     for record in failures
                 )
                 raise AssertionError(f"并发压测断言失败：{details}")

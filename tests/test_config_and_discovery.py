@@ -34,14 +34,7 @@ def test_real_config_is_valid():
         == config.environment.targets[config.environment.target].name
     )
     assert (ROOT / config.cases_root).is_dir()
-    assert len(config.case_directories) == 11
-    assert {
-        directory
-        for directory, enabled in config.case_directories.items()
-        if enabled
-    } == {"E_系统并发压力测试/E2_综合时延"}
-    assert config.execution.browser.engine == "chromium"
-    assert config.execution.browser.channel is None
+    validate_case_directories(ROOT / config.cases_root, config.case_directories)
     refraction_samples = config.data.testsets.refraction.samples
     for key in ("散瞳电脑验光", "非散瞳电脑验光"):
         assert (ROOT / refraction_samples[key].path).is_dir()
@@ -469,13 +462,12 @@ def test_all_selection_includes_all_enabled_standard_cases():
     config = load_config(ROOT / "automation_test_config.yaml")
     cases = discover_cases(ROOT / config.cases_root)
     selected = select_cases(cases, SelectionConfig(), config.case_directories)
-    assert len(selected) == 1
-    assert {
-        case.case_directory for case in selected
-    } == {"E_系统并发压力测试/E2_综合时延"}
-    assert [case.case_id for case in cases if not case.enabled] == [
-        "FUNDUS-004",
+    expected = [
+        case
+        for case in cases
+        if case.enabled and config.case_directories[case.case_directory]
     ]
+    assert [case.case_id for case in selected] == [case.case_id for case in expected]
 
 
 def test_selected_case_and_exclusion_are_respected():

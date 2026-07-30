@@ -18,6 +18,7 @@ MODULE_BUTTONS = {
 }
 SESSION_CACHE_KEY = "pmagent:sessions-by-tab"
 CONVERSATION_ID_PATTERN = re.compile(r"\bconv_[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*\b")
+VISIBLE_ERROR_SELECTOR = 'main [class~="text-red-700"]'
 
 
 class PageInteractionError(AssertionError):
@@ -112,6 +113,18 @@ class PMAgentPage:
     def assistant_count(self) -> int:
         return self.page.get_by_test_id("chat-message-assistant").count()
 
+    def visible_error_text(self) -> str:
+        """Read visible request errors rendered outside the assistant message list."""
+        locator = self.page.locator(VISIBLE_ERROR_SELECTOR)
+        messages: List[str] = []
+        for index in range(locator.count()):
+            item = locator.nth(index)
+            if item.is_visible():
+                text = item.inner_text().strip()
+                if text:
+                    messages.append(text)
+        return "\n".join(messages)
+
     def switch_module(self, module: str) -> None:
         button_name = MODULE_BUTTONS[module]
         button = self._unique(
@@ -133,6 +146,7 @@ class PMAgentPage:
 
     def send_message(self, text: str | None, image_paths: List[Path], timeout_seconds: int) -> str:
         before = self.main_text()
+        before_error = self.visible_error_text()
         assistant_count = self.assistant_count()
         self.upload_images(image_paths)
         if text:
@@ -151,7 +165,12 @@ class PMAgentPage:
         if not send.is_enabled():
             raise PageInteractionError("发送消息按钮仍为禁用状态")
         send.click()
-        return self.wait_for_new_assistant(assistant_count, before, timeout_seconds)
+        return self.wait_for_new_assistant(
+            assistant_count,
+            before,
+            timeout_seconds,
+            before_error_text=before_error,
+        )
 
     def expect_send_disabled(self, text: str | None, image_paths: List[Path]) -> str:
         self.upload_images(image_paths)
@@ -170,12 +189,27 @@ class PMAgentPage:
         return self.main_text()
 
     def wait_for_new_assistant(
-        self, before_count: int, before_text: str, timeout_seconds: int
+        self,
+        before_count: int,
+        before_text: str,
+        timeout_seconds: int,
+        *,
+        before_error_text: str | None = None,
     ) -> str:
         deadline = time.monotonic() + timeout_seconds
         last_reply = ""
         stable_since = time.monotonic()
+        baseline_error = (
+            self.visible_error_text()
+            if before_error_text is None
+            else before_error_text
+        )
         while time.monotonic() < deadline:
+            current = self.main_text()
+            current_error = self.visible_error_text()
+            if current != before_text and current_error and current_error != baseline_error:
+                return current
+
             assistants = self.page.get_by_test_id("chat-message-assistant")
             count = assistants.count()
             if count > before_count:
@@ -265,6 +299,7 @@ class PMAgentPage:
         return found[0]
 
     def choose_option(self, names: List[str], submit_button: str | None = None) -> str:
+        before_error = self.visible_error_text()
         main = self._unique(self.page.get_by_role("main"), "主内容区")
         name, locator = self._find_named_candidate(
             names,
@@ -294,6 +329,7 @@ class PMAgentPage:
 
     def answer_card(self, text: str, timeout_seconds: int) -> str:
         before = self.main_text()
+        before_error = self.visible_error_text()
         assistant_count = self.assistant_count()
         card = self._unique(
             self.page.get_by_test_id("structured-question-card"), "结构化题卡"
@@ -306,7 +342,12 @@ class PMAgentPage:
         if not submit.is_enabled():
             raise PageInteractionError("填写结构化题卡后提交按钮仍为禁用状态")
         submit.click()
-        return self.wait_for_new_assistant(assistant_count, before, timeout_seconds)
+        return self.wait_for_new_assistant(
+            assistant_count,
+            before,
+            timeout_seconds,
+            before_error_text=before_error,
+        )
 
     def assert_visible(
         self,

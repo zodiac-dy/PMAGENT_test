@@ -10,7 +10,15 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import Any, Dict, List
 from urllib.error import HTTPError
-from urllib.parse import quote, urljoin, urlparse, urlsplit, urlunsplit
+from urllib.parse import (
+    parse_qsl,
+    quote,
+    urlencode,
+    urljoin,
+    urlparse,
+    urlsplit,
+    urlunsplit,
+)
 from urllib.request import Request, urlopen
 from uuid import uuid4
 
@@ -37,6 +45,8 @@ class TestRunner:
         self.project_root = project_root
         self.config = config
         self.output_dir = output_dir
+        self._database_patient_id: str | None = None
+        self._database_patient_lock = threading.Lock()
         self._load_test_executor = LoadTestExecutor(self)
 
     def run(self, cases: List[CaseSpec]) -> List[CaseResult]:
@@ -219,7 +229,6 @@ class TestRunner:
                             index,
                             assets,
                             variables,
-                            extra_headers=self._database_headers(case),
                         )
                     step_records.append(record)
                     variables.update(saved)
@@ -455,7 +464,6 @@ class TestRunner:
         index: int,
         assets: ResolvedAssets,
         variables: Dict[str, object],
-        extra_headers: Dict[str, str] | None = None,
     ) -> tuple[StepRecord, Dict[str, object]]:
         started_at = local_timestamp()
         started = time.monotonic()
@@ -478,10 +486,17 @@ class TestRunner:
                 "Accept": "application/json, text/event-stream, */*",
                 **step.headers,
             }
-            if extra_headers:
-                for name, value in extra_headers.items():
-                    headers.setdefault(name, value)
+            for name, value in self._database_headers().items():
+                headers.setdefault(name, value)
+            url, body, form_fields = self._prepare_database_request(
+                path=path,
+                url=url,
+                body=body,
+                form_fields=form_fields,
+                timeout_seconds=timeout,
+            )
             body_bytes = None
+            multipart_input = None
             if body is not None:
                 headers.setdefault("Content-Type", "application/json")
             elif step.multipart_file is not None:
@@ -491,8 +506,6 @@ class TestRunner:
                     assets=assets,
                 )
                 headers.setdefault("Content-Type", content_type)
-            else:
-                multipart_input = None
             inputs = {
                 "method": method,
                 "url": url,
@@ -561,8 +574,7 @@ class TestRunner:
             failures = [record for record in assertions if not record.passed]
             if failures:
                 details = "; ".join(
-                    f"{record.kind}: missing={record.missing}, "
-                    f"forbidden={record.found_forbidden}"
+                    self._assertion_failure_detail(record)
                     for record in failures
                 )
                 raise AssertionError(f"API 断言失败：{details}")
@@ -595,12 +607,132 @@ class TestRunner:
             )
             raise StepExecutionError(record) from exc
 
-    def _database_headers(self, case: CaseSpec) -> Dict[str, str]:
-        if not case.requires_database:
+    def _database_headers(self) -> Dict[str, str]:
+        if not self.config.database_testing.enabled:
             return {}
         return {
             "X-PMagent-Dev-Profile": self.config.database_testing.development_profile
         }
+
+    def _prepare_database_request(
+        self,
+        *,
+        path: str,
+        url: str,
+        body: object,
+        form_fields: object,
+        timeout_seconds: int,
+    ) -> tuple[str, object, object]:
+        """Add the same patient scope the database-backed frontend sends."""
+
+        if not self.config.database_testing.enabled:
+            return url, body, form_fields
+
+        route = urlsplit(path).path
+        if self._request_uses_body_scope(route):
+            if not isinstance(body, dict):
+                raise AssertionError(
+                    f"数据库模式的 {route} 请求必须使用 JSON 对象以注入患者范围"
+                )
+            body = dict(body)
+            if "patient_id" not in body:
+                body["patient_id"] = self._get_database_patient_id(timeout_seconds)
+            if route == "/api/v1/chat" and "idempotency_key" not in body:
+                body["idempotency_key"] = f"automation-{uuid4().hex}"
+            return url, body, form_fields
+
+        if self._request_uses_query_scope(route):
+            if not self._has_query_parameter(url, "patient_id"):
+                url = self._append_query_parameter(
+                    url,
+                    "patient_id",
+                    self._get_database_patient_id(timeout_seconds),
+                )
+        return url, body, form_fields
+
+    @staticmethod
+    def _request_uses_body_scope(route: str) -> bool:
+        return route in {
+            "/api/v1/chat",
+            "/api/v1/sessions",
+            "/api/v1/chat/clinic/stream",
+            "/api/v1/chat/clinic/structured-submit",
+        }
+
+    @staticmethod
+    def _request_uses_query_scope(route: str) -> bool:
+        return (
+            route.startswith("/api/v1/chat/conversations")
+            or route.startswith("/api/v1/chat/history/")
+            or route.startswith("/api/v1/chat/clinic/")
+            or route == "/api/v1/dev/citations/resolve"
+            or (
+                route.startswith("/api/v1/sessions/")
+                and route.endswith("/reset")
+            )
+        )
+
+    def _get_database_patient_id(self, timeout_seconds: int) -> str:
+        if self._database_patient_id is not None:
+            return self._database_patient_id
+        with self._database_patient_lock:
+            if self._database_patient_id is not None:
+                return self._database_patient_id
+            headers = {
+                "User-Agent": "PMAGENT automation database context",
+                "Accept": "application/json",
+                **self._database_headers(),
+            }
+            status_code, _, raw_body = self._send_api_request(
+                method="GET",
+                url=self._api_url("/api/v1/patients"),
+                headers=headers,
+                json_body=None,
+                timeout_seconds=timeout_seconds,
+            )
+            if status_code != 200:
+                raise AssertionError(
+                    "自动测试无法建立患者范围：GET /api/v1/patients "
+                    f"返回 HTTP {status_code}，请检查 database_testing.development_profile "
+                    "和本地数据库状态"
+                )
+            patients = self._parse_api_body(raw_body)
+            if not isinstance(patients, list):
+                raise AssertionError(
+                    "自动测试无法建立患者范围：/api/v1/patients 未返回患者列表"
+                )
+            for patient in patients:
+                if isinstance(patient, dict):
+                    patient_id = patient.get("id") or patient.get("patient_id")
+                    if patient_id:
+                        self._database_patient_id = str(patient_id)
+                        return self._database_patient_id
+            raise AssertionError(
+                "自动测试无法建立患者范围：配置的开发身份没有可用患者档案"
+            )
+
+    @staticmethod
+    def _has_query_parameter(url: str, name: str) -> bool:
+        return any(key == name for key, _ in parse_qsl(urlsplit(url).query))
+
+    @staticmethod
+    def _append_query_parameter(url: str, name: str, value: str) -> str:
+        parts = urlsplit(url)
+        query = parse_qsl(parts.query, keep_blank_values=True)
+        query.append((name, value))
+        return urlunsplit(
+            (parts.scheme, parts.netloc, parts.path, urlencode(query), parts.fragment)
+        )
+
+    @staticmethod
+    def _assertion_failure_detail(record: AssertionRecord) -> str:
+        if "status_code" in record.kind:
+            actual = record.missing[0] if record.missing else "unknown"
+            return f"{record.kind}: expected={record.expected}, actual={actual}"
+        return (
+            f"{record.kind}: missing={record.missing}, "
+            f"forbidden={record.found_forbidden}"
+        )
 
     def _encode_multipart_request(
         self,
@@ -857,12 +989,20 @@ class TestRunner:
         path = self._expand_api_text(str(variant.get("path", "")), assets, variables)
         body = self._expand_api_value(variant.get("json_body"), assets, variables)
         headers = {**parent_headers, **variant.get("headers", {})}
+        url = self._api_url(path)
+        url, body, _ = self._prepare_database_request(
+            path=path,
+            url=url,
+            body=body,
+            form_fields={},
+            timeout_seconds=timeout_seconds,
+        )
         if body is not None:
             headers.setdefault("Content-Type", "application/json")
         return {
             "name": self._load_variant_name(variant, index),
             "method": str(method),
-            "url": self._api_url(path),
+            "url": url,
             "headers": headers,
             "body": body,
             "body_bytes": (
@@ -1052,6 +1192,15 @@ class TestRunner:
                 **parent_headers,
                 **request_step.get("headers", {}),
             }
+            url, body, _ = self._prepare_database_request(
+                path=path,
+                url=url,
+                body=body,
+                form_fields={},
+                timeout_seconds=int(
+                    request_step.get("timeout_seconds") or timeout_seconds
+                ),
+            )
             if body is not None:
                 headers.setdefault("Content-Type", "application/json")
             expected_statuses = request_step.get("expected_statuses") or [
