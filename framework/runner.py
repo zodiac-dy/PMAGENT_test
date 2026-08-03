@@ -31,6 +31,7 @@ from .assets import (
     expand_asset_text,
     resolve_case_assets,
 )
+from .authentication import AuthenticationManager
 from .load_testing import LoadTestExecutionError, LoadTestExecutor
 from .models import AppConfig, CaseResult, CaseSpec, StepRecord, StepSpec
 from .models import AssertionRecord
@@ -47,7 +48,16 @@ class TestRunner:
         self.output_dir = output_dir
         self._database_patient_id: str | None = None
         self._database_patient_lock = threading.Lock()
+        self._authentication = AuthenticationManager(
+            config.account,
+            self._api_base_url(),
+        )
         self._load_test_executor = LoadTestExecutor(self)
+
+    def prepare_authentication(self) -> None:
+        self._authentication.prepare(
+            min(30, self.config.execution.navigation_timeout_seconds)
+        )
 
     def run(self, cases: List[CaseSpec]) -> List[CaseResult]:
         if not cases:
@@ -90,6 +100,7 @@ class TestRunner:
         return CaseResult(
             case_id=case.case_id,
             title=case.title,
+            case_directory=case.case_directory,
             module=case.module,
             description=case.description,
             status="skipped",
@@ -142,6 +153,10 @@ class TestRunner:
                     context = browser.new_context(
                         viewport=self.config.execution.browser.viewport.model_dump()
                     )
+                    self._authentication.install_browser_cookie(
+                        context,
+                        str(self.config.environment.base_url),
+                    )
                     page = context.new_page()
                     response = page.goto(
                         str(self.config.environment.base_url),
@@ -150,6 +165,25 @@ class TestRunner:
                     )
                     if response and response.status >= 400:
                         raise AssertionError(f"首页返回 HTTP {response.status}")
+                    auth_status = self._authentication.ensure_browser_authenticated(
+                        page,
+                        str(self.config.environment.base_url),
+                        self.config.execution.navigation_timeout_seconds,
+                    )
+                    step_records.append(
+                        StepRecord(
+                            index=0,
+                            name="检查浏览器登录状态",
+                            action="authenticate",
+                            started_at=local_timestamp(),
+                            duration_seconds=0,
+                            status="passed",
+                            input={
+                                "username": self._authentication.username,
+                            },
+                            output=auth_status,
+                        )
+                    )
                     app = PMAgentPage(page, self.config.execution.timeout_seconds)
                     if case.module in {"unified_entry", "ai_clinic"}:
                         app.switch_module(case.module)
@@ -189,6 +223,7 @@ class TestRunner:
         result = CaseResult(
             case_id=case.case_id,
             title=case.title,
+            case_directory=case.case_directory,
             module=case.module,
             description=case.description,
             status=status,
@@ -217,19 +252,12 @@ class TestRunner:
         failed_load_stages: List[str] = []
 
         try:
+            variables.update(self._initial_api_variables(case))
             for index, step in enumerate(self._api_execution_steps(case), start=1):
                 try:
-                    if step.action == "api_load_test":
-                        record, saved = self._execute_api_load_step(
-                            step, index, assets, variables
-                        )
-                    else:
-                        record, saved = self._execute_api_step(
-                            step,
-                            index,
-                            assets,
-                            variables,
-                        )
+                    record, saved = self._execute_api_case_step(
+                        step, index, assets, variables
+                    )
                     step_records.append(record)
                     variables.update(saved)
                     for conversation_id in self._saved_conversation_ids(saved):
@@ -245,9 +273,7 @@ class TestRunner:
                 raise AssertionError(
                     "多档位压力测试存在失败档位：" + "；".join(failed_load_stages)
                 )
-            self._append_load_comparisons(step_records)
         except Exception as exc:
-            self._append_load_comparisons(step_records)
             status = "failed"
             error = f"{type(exc).__name__}: {exc}"
             if not step_records:
@@ -262,10 +288,49 @@ class TestRunner:
                         error=error,
                     )
                 )
+        self._append_load_comparisons(step_records)
+
+        cleanup_errors: List[str] = []
+        for cleanup_step in case.cleanup_steps:
+            index = len(step_records) + 1
+            unresolved = self._unresolved_step_variables(cleanup_step, variables)
+            if unresolved:
+                step_records.append(
+                    StepRecord(
+                        index=index,
+                        name=cleanup_step.name,
+                        action="cleanup_skipped",
+                        started_at=local_timestamp(),
+                        duration_seconds=0,
+                        status="passed",
+                        input={"unresolved_variables": unresolved},
+                        output="前置资源未创建，本清理步骤无需执行。",
+                    )
+                )
+                continue
+            try:
+                record, saved = self._execute_api_case_step(
+                    cleanup_step, index, assets, variables
+                )
+                record.action = "cleanup_api_request"
+                step_records.append(record)
+                variables.update(saved)
+            except (StepExecutionError, LoadTestExecutionError) as cleanup_error:
+                cleanup_error.record.action = "cleanup_api_request"
+                step_records.append(cleanup_error.record)
+                cleanup_errors.append(
+                    f"{cleanup_step.name}: {cleanup_error.record.error or cleanup_error}"
+                )
+
+        if cleanup_errors:
+            status = "failed"
+            cleanup_message = "清理失败：" + "；".join(cleanup_errors)
+            error = f"{error}；{cleanup_message}" if error else cleanup_message
 
         return CaseResult(
             case_id=case.case_id,
             title=case.title,
+            case_directory=case.case_directory,
             module=case.module,
             description=case.description,
             status=status,
@@ -278,6 +343,39 @@ class TestRunner:
             conversation_ids=conversation_ids,
             sampled_assets=assets.sampled_assets(),
             steps=step_records,
+        )
+
+    def _execute_api_case_step(
+        self,
+        step: StepSpec,
+        index: int,
+        assets: ResolvedAssets,
+        variables: Dict[str, object],
+    ) -> tuple[StepRecord, Dict[str, object]]:
+        if step.action == "api_load_test":
+            return self._execute_api_load_step(step, index, assets, variables)
+        if step.action == "api_clinic_advance":
+            return self._execute_api_clinic_advance_step(
+                step, index, assets, variables
+            )
+        if step.action == "api_poll":
+            return self._execute_api_poll_step(step, index, assets, variables)
+        return self._execute_api_step(step, index, assets, variables)
+
+    @staticmethod
+    def _unresolved_step_variables(
+        step: StepSpec, variables: Dict[str, object]
+    ) -> List[str]:
+        serialized = json.dumps(step.model_dump(mode="json"), ensure_ascii=False)
+        tokens = {
+            match.group(1).strip()
+            for match in re.finditer(r"\{\{([^{}]+)\}\}", serialized)
+        }
+        return sorted(
+            token
+            for token in tokens
+            if token not in variables
+            and not token.startswith(("base64:", "data_url:"))
         )
 
     def _api_execution_steps(self, case: CaseSpec) -> List[StepSpec]:
@@ -334,7 +432,12 @@ class TestRunner:
         try:
             if step.action == "send_message":
                 text, image_paths, inputs = self._message_inputs(step, assets)
-                output = app.send_message(text, image_paths, timeout)
+                output = app.send_message(
+                    text,
+                    image_paths,
+                    timeout,
+                    allow_visible_error=step.allow_visible_error,
+                )
             elif step.action == "expect_send_disabled":
                 text, image_paths, inputs = self._message_inputs(step, assets)
                 output = app.expect_send_disabled(text, image_paths)
@@ -378,11 +481,17 @@ class TestRunner:
                 )
             elif step.action == "choose_option":
                 before = app.main_text()
+                before_error = app.visible_error_text()
                 assistant_count = app.assistant_count()
                 choices = self._step_texts(step)
                 chosen = app.choose_option(choices, step.button)
                 inputs = {"chosen": chosen, "submit_button": step.button}
-                output = app.wait_for_new_assistant(assistant_count, before, timeout)
+                output = app.wait_for_new_assistant(
+                    assistant_count,
+                    before,
+                    timeout,
+                    before_error_text=before_error,
+                )
             elif step.action == "answer_card":
                 inputs = {"text": step.text}
                 output = app.answer_card(step.text, timeout)
@@ -406,7 +515,6 @@ class TestRunner:
                 assertions.extend(
                     self._groundtruth_assertions(
                         app,
-                        output,
                         step.groundtruth_assets,
                         assets,
                     )
@@ -457,6 +565,416 @@ class TestRunner:
         variables: Dict[str, object],
     ) -> tuple[StepRecord, Dict[str, object]]:
         return self._load_test_executor.execute(step, index, assets, variables)
+
+    def _execute_api_poll_step(
+        self,
+        step: StepSpec,
+        index: int,
+        assets: ResolvedAssets,
+        variables: Dict[str, object],
+    ) -> tuple[StepRecord, Dict[str, object]]:
+        started_at = local_timestamp()
+        started = time.monotonic()
+        timeout = step.timeout_seconds or self.config.execution.timeout_seconds
+        deadline = started + timeout
+        attempts = 0
+        last_record: StepRecord | None = None
+        terminal_keywords = self._expand_api_strings(
+            step.terminal_keywords, assets, variables
+        )
+        request_step = step.model_copy(
+            update={
+                "action": "api_request",
+                "method": "GET",
+                "timeout_seconds": min(timeout, 30),
+            }
+        )
+
+        while True:
+            attempts += 1
+            step_error: StepExecutionError | None = None
+            try:
+                record, saved = self._execute_api_step(
+                    request_step, index, assets, variables
+                )
+            except StepExecutionError as exc:
+                last_record = exc.record
+                step_error = exc
+            else:
+                last_record = record
+
+            terminal_hits = [
+                keyword
+                for keyword in terminal_keywords
+                if keyword in last_record.output
+            ]
+            if terminal_hits:
+                last_record.assertions.append(
+                    AssertionRecord(
+                        passed=False,
+                        kind="terminal_keywords",
+                        expected=terminal_keywords,
+                        found_forbidden=terminal_hits,
+                    )
+                )
+                last_record.status = "failed"
+                last_record.error = (
+                    "AssertionError: API 轮询命中终止关键词："
+                    + "、".join(terminal_hits)
+                )
+                last_record.action = "api_poll"
+                last_record.started_at = started_at
+                last_record.duration_seconds = round(time.monotonic() - started, 3)
+                last_record.input["poll_attempts"] = attempts
+                raise StepExecutionError(last_record) from step_error
+
+            if step_error is None:
+                last_record.action = "api_poll"
+                last_record.started_at = started_at
+                last_record.duration_seconds = round(time.monotonic() - started, 3)
+                last_record.input["poll_attempts"] = attempts
+                return last_record, saved
+
+            status_failed = any(
+                assertion.kind == "status_code" and not assertion.passed
+                for assertion in last_record.assertions
+            )
+            if status_failed:
+                last_record.action = "api_poll"
+                last_record.started_at = started_at
+                last_record.duration_seconds = round(time.monotonic() - started, 3)
+                last_record.input["poll_attempts"] = attempts
+                raise StepExecutionError(last_record) from step_error
+
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                assert last_record is not None
+                last_record.action = "api_poll"
+                last_record.started_at = started_at
+                last_record.duration_seconds = round(time.monotonic() - started, 3)
+                last_record.input["poll_attempts"] = attempts
+                last_record.error = (
+                    f"AssertionError: API 轮询超时（{timeout} 秒，尝试 {attempts} 次）"
+                )
+                raise StepExecutionError(last_record)
+            time.sleep(min(step.poll_interval_seconds, remaining))
+
+    def _execute_api_clinic_advance_step(
+        self,
+        step: StepSpec,
+        index: int,
+        assets: ResolvedAssets,
+        variables: Dict[str, object],
+    ) -> tuple[StepRecord, Dict[str, object]]:
+        started_at = local_timestamp()
+        started = time.monotonic()
+        timeout = step.timeout_seconds or self.config.execution.timeout_seconds
+        deadline = started + timeout
+        polls = 0
+        advances = 0
+        answered_cards: set[tuple[object, str, str]] = set()
+        output = ""
+        assertions: List[AssertionRecord] = []
+        inputs: Dict[str, object] = {
+            "target_input_kind": step.target_input_kind,
+            "max_card_advances": step.max_card_advances,
+        }
+
+        try:
+            runtime_path = self._expand_api_text(step.path or "", assets, variables)
+            if urlsplit(runtime_path).path != "/api/v1/chat/clinic/runtime-state":
+                raise AssertionError(
+                    "api_clinic_advance.path 必须指向 /api/v1/chat/clinic/runtime-state"
+                )
+            headers = {
+                "User-Agent": "PMAGENT automation clinic flow",
+                "Accept": "application/json, text/event-stream, */*",
+                **step.headers,
+            }
+            for name, value in self._database_headers().items():
+                headers.setdefault(name, value)
+
+            while True:
+                polls += 1
+                request_timeout = max(1, min(30, int(deadline - time.monotonic())))
+                runtime_url = self._api_url(runtime_path)
+                runtime_url, _, _ = self._prepare_database_request(
+                    path=runtime_path,
+                    url=runtime_url,
+                    body=None,
+                    form_fields={},
+                    timeout_seconds=request_timeout,
+                )
+                status_code, content_type, raw_body = self._send_api_request(
+                    method="GET",
+                    url=runtime_url,
+                    headers=headers,
+                    json_body=None,
+                    timeout_seconds=request_timeout,
+                )
+                parsed_body = self._parse_api_body(raw_body)
+                output = self._format_api_output(
+                    status_code=status_code,
+                    url=runtime_url,
+                    content_type=content_type,
+                    body=parsed_body,
+                )
+                if status_code != 200:
+                    raise AssertionError(
+                        f"读取诊室 runtime-state 返回 HTTP {status_code}"
+                    )
+                if not isinstance(parsed_body, dict):
+                    raise AssertionError("诊室 runtime-state 未返回 JSON 对象")
+
+                task_status = str(parsed_body.get("active_task_status") or "")
+                if task_status in {"failed", "timed_out", "cancelled"}:
+                    raise AssertionError(f"诊室异步任务终止：{task_status}")
+
+                pending_input = parsed_body.get("pending_input")
+                pending_kind = (
+                    str(pending_input.get("input_kind") or "")
+                    if isinstance(pending_input, dict)
+                    else ""
+                )
+                target_reached = pending_kind == step.target_input_kind
+                if step.target_input_kind == "diagnostic_input":
+                    target_reached = (
+                        parsed_body.get("consultation_step") == "diagnostic_graph"
+                        and isinstance(pending_input, dict)
+                        and task_status == "succeeded"
+                    )
+                if step.target_input_kind == "finished":
+                    target_reached = (
+                        parsed_body.get("consultation_step") == "finished"
+                        and parsed_body.get("has_report") is True
+                    )
+                if step.target_input_kind == "parent_report_ready":
+                    target_reached = (
+                        parsed_body.get("consultation_step") == "finished"
+                        and parsed_body.get("has_report") is True
+                        and parsed_body.get("professional_report_status") == "ready"
+                        and parsed_body.get("parent_report_status") == "ready"
+                        and parsed_body.get("active_task_id") is None
+                    )
+
+                if target_reached:
+                    expected_statuses = step.expected_statuses or (
+                        [step.expected_status]
+                        if step.expected_status is not None
+                        else [200]
+                    )
+                    assertions = [
+                        AssertionRecord(
+                            passed=status_code in expected_statuses,
+                            kind="status_code",
+                            expected=[str(value) for value in expected_statuses],
+                            missing=(
+                                [] if status_code in expected_statuses else [str(status_code)]
+                            ),
+                        )
+                    ]
+                    assertions.extend(
+                        self._keyword_assertions(
+                            output,
+                            self._expand_api_strings(step.any_keywords, assets, variables),
+                            self._expand_api_strings(step.all_keywords, assets, variables),
+                            self._expand_api_strings(step.none_keywords, assets, variables),
+                            [
+                                self._expand_api_strings(group, assets, variables)
+                                for group in step.keyword_groups
+                            ],
+                        )
+                    )
+                    failures = [item for item in assertions if not item.passed]
+                    if failures:
+                        details = "; ".join(
+                            self._assertion_failure_detail(item) for item in failures
+                        )
+                        raise AssertionError(f"API 断言失败：{details}")
+                    saved = self._saved_api_fields(parsed_body, step.save_fields)
+                    inputs.update(
+                        {
+                            "poll_attempts": polls,
+                            "card_advances": advances,
+                            "saved_fields": saved,
+                        }
+                    )
+                    return StepRecord(
+                        index=index,
+                        name=step.name,
+                        action=step.action,
+                        started_at=started_at,
+                        duration_seconds=round(time.monotonic() - started, 3),
+                        status="passed",
+                        input=inputs,
+                        output=output,
+                        assertions=assertions,
+                    ), saved
+
+                if (
+                    parsed_body.get("consultation_step") == "finished"
+                    and step.target_input_kind
+                    not in {"finished", "parent_report_ready"}
+                ):
+                    raise AssertionError(
+                        "诊室已结束，但未到达目标题卡 "
+                        f"{step.target_input_kind}"
+                    )
+
+                if isinstance(pending_input, dict):
+                    submission_target = str(
+                        pending_input.get("submission_target") or "agent_message"
+                    )
+                    if submission_target != "agent_message":
+                        raise AssertionError(
+                            "诊室中间题卡需要前端本地动作，不能通过 structured-submit "
+                            f"自动回答：{submission_target}"
+                        )
+                    if advances >= step.max_card_advances:
+                        raise AssertionError(
+                            f"诊室推进超过 {step.max_card_advances} 张中间题卡，"
+                            f"仍未到达 {step.target_input_kind}"
+                        )
+                    question_id = str(pending_input.get("question_id") or "")
+                    pending_kind = str(pending_input.get("input_kind") or "")
+                    card_identity = (
+                        parsed_body.get("conversation_version"),
+                        question_id,
+                        pending_kind,
+                    )
+                    if card_identity in answered_cards:
+                        raise AssertionError(
+                            "诊室题卡提交后状态未推进："
+                            f"{question_id}/{pending_kind}"
+                        )
+                    answered_cards.add(card_identity)
+                    submission = self._clinic_default_card_submission(
+                        pending_input,
+                        session_id=str(parsed_body.get("session_id") or ""),
+                        target_input_kind=step.target_input_kind or "",
+                    )
+                    submit_path = "/api/v1/chat/clinic/structured-submit"
+                    submit_url = self._api_url(submit_path)
+                    submit_url, submission, _ = self._prepare_database_request(
+                        path=submit_path,
+                        url=submit_url,
+                        body=submission,
+                        form_fields={},
+                        timeout_seconds=request_timeout,
+                    )
+                    submit_headers = {**headers, "Content-Type": "application/json"}
+                    submit_status, _, submit_body = self._send_api_request(
+                        method="POST",
+                        url=submit_url,
+                        headers=submit_headers,
+                        json_body=submission,
+                        timeout_seconds=request_timeout,
+                    )
+                    if submit_status != 200 or "event: error" in submit_body:
+                        raise AssertionError(
+                            "自动回答诊室中间题卡失败："
+                            f"HTTP {submit_status}，{submit_body[:500]}"
+                        )
+                    advances += 1
+                    continue
+
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise AssertionError(
+                        f"诊室推进超时（{timeout} 秒），未到达 {step.target_input_kind}"
+                    )
+                time.sleep(min(step.poll_interval_seconds, remaining))
+        except Exception as exc:
+            inputs.update({"poll_attempts": polls, "card_advances": advances})
+            record = StepRecord(
+                index=index,
+                name=step.name,
+                action=step.action,
+                started_at=started_at,
+                duration_seconds=round(time.monotonic() - started, 3),
+                status="failed",
+                input=inputs,
+                output=output,
+                assertions=assertions,
+                error=f"{type(exc).__name__}: {exc}",
+            )
+            raise StepExecutionError(record) from exc
+
+    @staticmethod
+    def _clinic_default_card_submission(
+        pending_input: Dict[str, Any],
+        *,
+        session_id: str,
+        target_input_kind: str,
+    ) -> Dict[str, object]:
+        question_id = str(pending_input.get("question_id") or "").strip()
+        input_kind = str(pending_input.get("input_kind") or "").strip()
+        if not session_id or not question_id or not input_kind:
+            raise AssertionError(
+                "诊室 runtime-state/pending_input 缺少 session_id、question_id 或 input_kind"
+            )
+
+        submission: Dict[str, object] = {
+            "session_id": session_id,
+            "question_id": question_id,
+        }
+        options = [
+            option
+            for option in pending_input.get("options", [])
+            if isinstance(option, dict) and option.get("value")
+        ]
+        if input_kind == "single_choice":
+            option = TestRunner._clinic_option_for_target(options, target_input_kind)
+            submission["single_choice_answer"] = str(option["value"])
+        elif input_kind == "multi_choice":
+            option = TestRunner._clinic_none_option(options) or (
+                options[0] if options else None
+            )
+            if option is None:
+                raise AssertionError("诊室多选题卡没有可提交选项")
+            submission["multi_choice_answers"] = [str(option["value"])]
+        elif input_kind == "free_text":
+            submission["free_text_answer"] = "自动化测试：暂无其他不适，请继续。"
+        elif input_kind == "fundus_upload":
+            submission["fundus_upload_submission"] = {
+                "unknown_eye_asset_ids": [],
+                "note": "自动化流程推进：暂无眼底材料。",
+            }
+        elif input_kind == "refraction_auto_upload":
+            submission["refraction_auto_upload_submission"] = {
+                "asset_ids": [],
+                "cycloplegia": "不确定",
+                "note": "自动化流程推进：暂无电脑验光材料。",
+            }
+        elif input_kind == "refraction_subjective_form":
+            submission["refraction_subjective_form_submission"] = {}
+        else:
+            raise AssertionError(f"不支持自动回答的诊室题卡类型：{input_kind}")
+        return submission
+
+    @staticmethod
+    def _clinic_option_for_target(
+        options: List[Dict[str, Any]], target_input_kind: str
+    ) -> Dict[str, Any]:
+        if not options:
+            raise AssertionError("诊室单选题卡没有可提交选项")
+        target_terms = {
+            "refraction_auto_upload": ("看远", "近视", "屈光", "far", "refraction"),
+            "fundus_upload": ("变形", "飞蚊", "闪光", "视野", "眼底", "后节", "fundus"),
+        }.get(target_input_kind, ())
+        for option in options:
+            candidate = f"{option.get('value', '')} {option.get('label', '')}".lower()
+            if any(term.lower() in candidate for term in target_terms):
+                return option
+        return TestRunner._clinic_none_option(options) or options[0]
+
+    @staticmethod
+    def _clinic_none_option(options: List[Dict[str, Any]]) -> Dict[str, Any] | None:
+        for option in options:
+            candidate = f"{option.get('value', '')} {option.get('label', '')}".lower()
+            if any(term in candidate for term in ("none", "以上均无", "没有", "无明显")):
+                return option
+        return None
 
     def _execute_api_step(
         self,
@@ -614,6 +1132,22 @@ class TestRunner:
             "X-PMagent-Dev-Profile": self.config.database_testing.development_profile
         }
 
+    def _initial_api_variables(self, case: CaseSpec) -> Dict[str, object]:
+        if not case.requires_database or not self.config.database_testing.enabled:
+            return {}
+        serialized_case = case.model_dump_json()
+        if "{{database_patient_" not in serialized_case:
+            return {}
+        patient = self.config.database_testing.patient
+        if patient is None:
+            return {}
+        return {
+            "database_patient_id": self._get_database_patient_id(
+                min(30, self.config.execution.timeout_seconds)
+            ),
+            "database_patient_name": patient.display_name,
+        }
+
     def _prepare_database_request(
         self,
         *,
@@ -629,6 +1163,12 @@ class TestRunner:
             return url, body, form_fields
 
         route = urlsplit(path).path
+        if route == "/api/v1/assets" and isinstance(form_fields, dict) and form_fields:
+            form_fields = dict(form_fields)
+            if "patient_id" not in form_fields:
+                form_fields["patient_id"] = self._get_database_patient_id(timeout_seconds)
+            return url, body, form_fields
+
         if self._request_uses_body_scope(route):
             if not isinstance(body, dict):
                 raise AssertionError(
@@ -665,6 +1205,7 @@ class TestRunner:
             route.startswith("/api/v1/chat/conversations")
             or route.startswith("/api/v1/chat/history/")
             or route.startswith("/api/v1/chat/clinic/")
+            or route.startswith("/api/v1/assets/")
             or route == "/api/v1/dev/citations/resolve"
             or (
                 route.startswith("/api/v1/sessions/")
@@ -678,6 +1219,11 @@ class TestRunner:
         with self._database_patient_lock:
             if self._database_patient_id is not None:
                 return self._database_patient_id
+            patient_config = self.config.database_testing.patient
+            if patient_config is None:
+                raise AssertionError(
+                    "数据库测试缺少专用 patient 配置，禁止写入首个真实患者"
+                )
             headers = {
                 "User-Agent": "PMAGENT automation database context",
                 "Accept": "application/json",
@@ -701,15 +1247,96 @@ class TestRunner:
                 raise AssertionError(
                     "自动测试无法建立患者范围：/api/v1/patients 未返回患者列表"
                 )
-            for patient in patients:
-                if isinstance(patient, dict):
-                    patient_id = patient.get("id") or patient.get("patient_id")
-                    if patient_id:
-                        self._database_patient_id = str(patient_id)
-                        return self._database_patient_id
-            raise AssertionError(
-                "自动测试无法建立患者范围：配置的开发身份没有可用患者档案"
+
+            patient_id = self._matching_database_patient_id(
+                patients,
+                patient_config.display_name,
             )
+            if patient_id:
+                self._database_patient_id = patient_id
+                return self._database_patient_id
+
+            archived_status, _, archived_raw_body = self._send_api_request(
+                method="GET",
+                url=self._api_url("/api/v1/patients/archived"),
+                headers=headers,
+                json_body=None,
+                timeout_seconds=timeout_seconds,
+            )
+            archived_patients = self._parse_api_body(archived_raw_body)
+            if archived_status != 200 or not isinstance(archived_patients, list):
+                raise AssertionError(
+                    "自动测试无法检查已归档专用患者：GET /api/v1/patients/archived "
+                    f"返回 HTTP {archived_status}"
+                )
+            archived_patient_id = self._matching_database_patient_id(
+                archived_patients,
+                patient_config.display_name,
+            )
+            if archived_patient_id:
+                restore_status, _, _ = self._send_api_request(
+                    method="POST",
+                    url=self._api_url(
+                        f"/api/v1/patients/{archived_patient_id}/restore"
+                    ),
+                    headers=headers,
+                    json_body=None,
+                    timeout_seconds=timeout_seconds,
+                )
+                if restore_status != 200:
+                    raise AssertionError(
+                        "自动测试无法恢复上次遗留的已归档专用患者："
+                        f"POST /api/v1/patients/{archived_patient_id}/restore "
+                        f"返回 HTTP {restore_status}"
+                    )
+                self._database_patient_id = archived_patient_id
+                return self._database_patient_id
+
+            if not patient_config.create_if_missing:
+                raise AssertionError(
+                    "自动测试专用患者不存在："
+                    f"{patient_config.display_name}；请先创建或开启 create_if_missing"
+                )
+
+            create_body = patient_config.model_dump(
+                mode="json", exclude={"create_if_missing"}, exclude_none=True
+            )
+            create_status, _, create_raw_body = self._send_api_request(
+                method="POST",
+                url=self._api_url("/api/v1/patients"),
+                headers={**headers, "Content-Type": "application/json"},
+                json_body=create_body,
+                timeout_seconds=timeout_seconds,
+            )
+            if create_status != 201:
+                raise AssertionError(
+                    "自动测试无法创建专用患者：POST /api/v1/patients "
+                    f"返回 HTTP {create_status}"
+                )
+            created_patient = self._parse_api_body(create_raw_body)
+            if not isinstance(created_patient, dict):
+                raise AssertionError("自动测试专用患者创建响应不是 JSON 对象")
+            patient_id = created_patient.get("id") or created_patient.get("patient_id")
+            if not patient_id:
+                raise AssertionError("自动测试专用患者创建响应缺少 id")
+            self._database_patient_id = str(patient_id)
+            return self._database_patient_id
+
+    @staticmethod
+    def _matching_database_patient_id(
+        patients: List[object], display_name: str
+    ) -> str | None:
+        for patient in patients:
+            if not isinstance(patient, dict):
+                continue
+            if patient.get("display_name") != display_name:
+                continue
+            if patient.get("is_owner") is False:
+                continue
+            patient_id = patient.get("id") or patient.get("patient_id")
+            if patient_id:
+                return str(patient_id)
+        return None
 
     @staticmethod
     def _has_query_parameter(url: str, name: str) -> bool:
@@ -744,9 +1371,11 @@ class TestRunner:
         if not isinstance(form_fields, dict):
             raise AssertionError("multipart form_fields 必须展开为对象")
         paths = assets.images.get(file_spec.asset, [])
-        if not paths:
-            raise AssertionError(f"multipart 文件资源不可用：{file_spec.asset}")
-        file_path = paths[0]
+        if file_spec.asset_index >= len(paths):
+            raise AssertionError(
+                f"multipart 文件资源不可用：{file_spec.asset}[{file_spec.asset_index}]"
+            )
+        file_path = paths[file_spec.asset_index]
         filename = file_spec.filename or file_path.name
         boundary = f"----PMAGENTAutomation{uuid4().hex}"
         chunks: List[bytes] = []
@@ -779,6 +1408,7 @@ class TestRunner:
                 "file": {
                     "field": file_spec.field,
                     "asset": file_spec.asset,
+                    "asset_index": file_spec.asset_index,
                     "filename": filename,
                     "media_type": file_spec.media_type,
                 },
@@ -794,6 +1424,7 @@ class TestRunner:
         headers: Dict[str, str],
         body: object,
         request_steps: List[Dict[str, Any]],
+        request_cleanup_steps: List[Dict[str, Any]],
         request_variants: List[Dict[str, Any]],
         assets: ResolvedAssets,
         variables: Dict[str, object],
@@ -822,7 +1453,9 @@ class TestRunner:
             "body_excerpt": "",
             "variant": None,
             "stream_event_seconds": {},
+            "request_cleanup": [],
         }
+        measured_duration_seconds: float | None = None
         try:
             if start_barrier is not None:
                 start_barrier.wait(timeout=timeout_seconds)
@@ -853,6 +1486,10 @@ class TestRunner:
                 content_type = variant_result["content_type"]
                 raw_body = variant_result["raw_body"]
                 stream_event_seconds = variant_result.get("stream_event_seconds", {})
+                request_cleanup = variant_result.get("request_cleanup", [])
+                measured_duration_seconds = variant_result.get(
+                    "request_duration_seconds"
+                )
             elif request_steps:
                 sequence_result = self._execute_load_request_sequence(
                     request_steps=request_steps,
@@ -860,6 +1497,7 @@ class TestRunner:
                     assets=assets,
                     variables=variables,
                     timeout_seconds=timeout_seconds,
+                    request_cleanup_steps=request_cleanup_steps,
                 )
                 assertions = sequence_result["assertions"]
                 saved_fields = sequence_result["saved_fields"]
@@ -867,6 +1505,10 @@ class TestRunner:
                 content_type = sequence_result["content_type"]
                 raw_body = sequence_result["raw_body"]
                 stream_event_seconds = {}
+                request_cleanup = sequence_result["request_cleanup"]
+                measured_duration_seconds = sequence_result[
+                    "request_duration_seconds"
+                ]
             else:
                 status_code, content_type, raw_body = self._send_api_request(
                     method=method,
@@ -904,6 +1546,7 @@ class TestRunner:
                     )
                 saved_fields = {}
                 stream_event_seconds = {}
+                request_cleanup = []
                 if save_fields:
                     try:
                         saved_fields = self._saved_api_fields(parsed_body, save_fields)
@@ -936,12 +1579,17 @@ class TestRunner:
                     "saved_fields": saved_fields,
                     "body_excerpt": raw_body[:500],
                     "stream_event_seconds": stream_event_seconds,
+                    "request_cleanup": request_cleanup,
                 }
             )
         except Exception as exc:
             result["error"] = f"{type(exc).__name__}: {exc}"
         finally:
-            result["duration_seconds"] = round(time.monotonic() - started, 3)
+            result["duration_seconds"] = (
+                measured_duration_seconds
+                if measured_duration_seconds is not None
+                else round(time.monotonic() - started, 3)
+            )
         return result
 
     def _load_variant_name(self, variant: Dict[str, Any], index: int) -> str:
@@ -1042,6 +1690,7 @@ class TestRunner:
         if variant.get("request_steps"):
             return self._execute_load_request_sequence(
                 request_steps=variant["request_steps"],
+                request_cleanup_steps=variant.get("request_cleanup_steps", []),
                 parent_headers={**parent_headers, **variant.get("headers", {})},
                 assets=assets,
                 variables=variables,
@@ -1161,12 +1810,62 @@ class TestRunner:
         self,
         *,
         request_steps: List[Dict[str, Any]],
+        request_cleanup_steps: List[Dict[str, Any]],
         parent_headers: Dict[str, str],
         assets: ResolvedAssets,
         variables: Dict[str, object],
         timeout_seconds: int,
     ) -> Dict[str, object]:
         local_variables = dict(variables)
+        sequence_started = time.monotonic()
+        try:
+            sequence_result = self._execute_load_request_sequence_main(
+                request_steps=request_steps,
+                parent_headers=parent_headers,
+                assets=assets,
+                local_variables=local_variables,
+                timeout_seconds=timeout_seconds,
+            )
+        except Exception as exc:
+            error = f"{type(exc).__name__}: {exc}"
+            sequence_result = {
+                "assertions": [
+                    AssertionRecord(
+                        passed=False,
+                        kind="sequence_execution",
+                        expected=["请求序列执行完成"],
+                        missing=[error],
+                    )
+                ],
+                "saved_fields": {},
+                "status_code": None,
+                "content_type": "",
+                "raw_body": error,
+            }
+        finally:
+            request_duration_seconds = round(time.monotonic() - sequence_started, 3)
+
+        cleanup_assertions, cleanup_records = self._execute_load_request_cleanup(
+            request_cleanup_steps=request_cleanup_steps,
+            parent_headers=parent_headers,
+            assets=assets,
+            local_variables=local_variables,
+            timeout_seconds=timeout_seconds,
+        )
+        sequence_result["assertions"].extend(cleanup_assertions)
+        sequence_result["request_cleanup"] = cleanup_records
+        sequence_result["request_duration_seconds"] = request_duration_seconds
+        return sequence_result
+
+    def _execute_load_request_sequence_main(
+        self,
+        *,
+        request_steps: List[Dict[str, Any]],
+        parent_headers: Dict[str, str],
+        assets: ResolvedAssets,
+        local_variables: Dict[str, object],
+        timeout_seconds: int,
+    ) -> Dict[str, object]:
         assertions: List[AssertionRecord] = []
         saved_fields: Dict[str, object] = {}
         last_status_code: int | None = None
@@ -1174,6 +1873,50 @@ class TestRunner:
         last_raw_body = ""
 
         for step_index, request_step in enumerate(request_steps, start=1):
+            if request_step.get("action") == "api_clinic_advance":
+                advance_data = {
+                    **request_step,
+                    "name": request_step.get("name")
+                    or f"推进诊室流程 {step_index}",
+                    "headers": {
+                        **parent_headers,
+                        **request_step.get("headers", {}),
+                    },
+                }
+                advance_step = StepSpec.model_validate(advance_data)
+                try:
+                    record, current_saved = self._execute_api_clinic_advance_step(
+                        advance_step,
+                        step_index,
+                        assets,
+                        local_variables,
+                    )
+                    current_assertions = record.assertions
+                    last_status_code = 200
+                    last_content_type = "application/json"
+                    last_raw_body = record.output
+                except StepExecutionError as exc:
+                    record = exc.record
+                    current_saved = {}
+                    current_assertions = [
+                        *record.assertions,
+                        AssertionRecord(
+                            passed=False,
+                            kind=f"sequence_step_{step_index}_clinic_advance",
+                            expected=[str(advance_step.target_input_kind)],
+                            missing=[record.error or "诊室流程推进失败"],
+                        )
+                    ]
+                    last_status_code = None
+                    last_content_type = ""
+                    last_raw_body = record.output
+                assertions.extend(current_assertions)
+                local_variables.update(current_saved)
+                saved_fields.update(current_saved)
+                if any(not assertion.passed for assertion in current_assertions):
+                    break
+                continue
+
             method = request_step.get("method") or (
                 "POST" if request_step.get("json_body") is not None else "GET"
             )
@@ -1290,6 +2033,91 @@ class TestRunner:
             "raw_body": last_raw_body,
         }
 
+    def _execute_load_request_cleanup(
+        self,
+        *,
+        request_cleanup_steps: List[Dict[str, Any]],
+        parent_headers: Dict[str, str],
+        assets: ResolvedAssets,
+        local_variables: Dict[str, object],
+        timeout_seconds: int,
+    ) -> tuple[List[AssertionRecord], List[Dict[str, object]]]:
+        assertions: List[AssertionRecord] = []
+        records: List[Dict[str, object]] = []
+        for step_index, cleanup_data in enumerate(request_cleanup_steps, start=1):
+            name = str(cleanup_data.get("name") or f"清理请求资源 {step_index}")
+            step_data = {
+                **cleanup_data,
+                "name": name,
+                "action": "api_request",
+                "headers": {
+                    **parent_headers,
+                    **cleanup_data.get("headers", {}),
+                },
+                "timeout_seconds": cleanup_data.get("timeout_seconds")
+                or timeout_seconds,
+            }
+            try:
+                cleanup_step = StepSpec.model_validate(step_data)
+                unresolved = self._unresolved_step_variables(
+                    cleanup_step, local_variables
+                )
+                if unresolved:
+                    records.append(
+                        {
+                            "index": step_index,
+                            "name": name,
+                            "status": "skipped",
+                            "unresolved_variables": unresolved,
+                        }
+                    )
+                    continue
+                record, saved = self._execute_api_step(
+                    cleanup_step,
+                    step_index,
+                    assets,
+                    local_variables,
+                )
+                local_variables.update(saved)
+                records.append(
+                    {
+                        "index": step_index,
+                        "name": name,
+                        "status": "passed",
+                        "duration_seconds": record.duration_seconds,
+                    }
+                )
+                assertions.append(
+                    AssertionRecord(
+                        passed=True,
+                        kind=f"sequence_cleanup_step_{step_index}",
+                        expected=["清理成功"],
+                    )
+                )
+            except Exception as exc:
+                error = (
+                    exc.record.error
+                    if isinstance(exc, StepExecutionError)
+                    else f"{type(exc).__name__}: {exc}"
+                )
+                records.append(
+                    {
+                        "index": step_index,
+                        "name": name,
+                        "status": "failed",
+                        "error": error,
+                    }
+                )
+                assertions.append(
+                    AssertionRecord(
+                        passed=False,
+                        kind=f"sequence_cleanup_step_{step_index}",
+                        expected=["清理成功"],
+                        missing=[error or "清理失败"],
+                    )
+                )
+        return assertions, records
+
     def _append_load_comparisons(self, step_records: List[StepRecord]) -> None:
         self._load_test_executor.append_comparisons(step_records)
 
@@ -1331,7 +2159,8 @@ class TestRunner:
         data = body_bytes
         if data is None and json_body is not None:
             data = json.dumps(json_body, ensure_ascii=False).encode("utf-8")
-        request = Request(url, data=data, headers=headers, method=method)
+        request_headers = {**self._authentication.api_headers(), **headers}
+        request = Request(url, data=data, headers=request_headers, method=method)
         try:
             with urlopen(request, timeout=timeout_seconds) as response:
                 status_code = response.getcode()
@@ -1357,7 +2186,8 @@ class TestRunner:
         data = body_bytes
         if data is None and json_body is not None:
             data = json.dumps(json_body, ensure_ascii=False).encode("utf-8")
-        request = Request(url, data=data, headers=headers, method=method)
+        request_headers = {**self._authentication.api_headers(), **headers}
+        request = Request(url, data=data, headers=request_headers, method=method)
         metrics_by_event = {
             str(item["event"]): str(item.get("metric") or item["event"])
             for item in stream_events
@@ -1614,14 +2444,10 @@ class TestRunner:
     def _groundtruth_assertions(
         self,
         app: PMAgentPage,
-        fallback_text: str,
         asset_keys: List[str],
         assets: ResolvedAssets,
     ):
-        try:
-            target_text = app.latest_assistant_text()
-        except Exception:
-            target_text = fallback_text
+        target_text = app.latest_assistant_text()
         records = assert_groundtruth(target_text, asset_keys, assets)
         if not records:
             missing = "、".join(asset_keys)

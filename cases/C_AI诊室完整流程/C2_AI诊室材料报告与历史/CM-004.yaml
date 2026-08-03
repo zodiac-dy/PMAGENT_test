@@ -1,11 +1,11 @@
-# 测什么：AI 诊室鲁棒性，确认错误 session 的 state 查询和 stream 提交会返回稳定 error envelope。
-# 怎么断言：错误 state 断言 404；错误 stream 允许 HTTP 200 SSE error 或 404 JSON error，并检查 error/session_not_found。
+# 测什么：AI 诊室鲁棒性，确认错误 session 和已废弃的内联材料字段会返回稳定 error envelope。
+# 怎么断言：错误 state 断言 404；错误 stream 允许 SSE error 或 404；旧 right_eye_image 字段必须在进入业务逻辑前返回 422 validation_error。
 # 非规范输入：NCM-003
 case_id: "CM-004"
 title: "诊室鲁棒性"
 module: "api_contract"
 enabled: true
-description: "验证错误 session、SSE 错误或重复提交等异常后仍返回稳定错误并可恢复查询。"
+description: "验证错误 session、SSE 错误和已废弃内联图片字段均返回稳定错误，不会绕过患者资产合同。"
 steps:
   -
     name: "错误 session state"
@@ -35,6 +35,21 @@ steps:
     all_keywords:
       - "error"
       - "session_not_found"
+  -
+    name: "拒绝旧版内联眼底图片字段"
+    action: "api_request"
+    method: "POST"
+    path: "/api/v1/chat/clinic/structured-submit"
+    expected_status: 422
+    json_body:
+      session_id: "sess_missing"
+      question_id: "fundus_upload"
+      fundus_upload_submission:
+        right_eye_image: "legacy-inline-base64"
+    all_keywords:
+      - "error"
+      - "validation_error"
+      - "right_eye_image"
 metadata:
   source_doc: "../测试方案.md"
   source_case: "CM-004"
@@ -44,5 +59,5 @@ metadata:
   nonstandard_inputs:
     -
       input_id: "NCM-003"
-      input: "SSE 错误、已删除 conversation、重复删除、本轮外 ID。"
-      assertion: "返回 404/400、SSE error 或 deleted=false；自动化只删除本轮保存 ID。"
+      input: "SSE 错误、无效 session、已废弃的内联图片字段。"
+      assertion: "返回 404、SSE error 或 422 validation_error；旧图片字段不能进入诊室处理。"

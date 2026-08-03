@@ -12,7 +12,7 @@ steps:
     text: "户外活动为什么有助于近视防控？"
   -
     name: "首轮回答"
-    action: "expect_visible"  # 断言方式：检查首轮回复至少包含户外/近视/光照任一关键词。
+    action: "expect_report_matches"  # 断言方式：检查最近助手回复至少包含户外/近视/光照任一关键词。
     any_keywords:
       - "户外"
       - "近视"
@@ -23,7 +23,7 @@ steps:
     text: "那每天多久比较合适？"
   -
     name: "续聊回答"
-    action: "expect_visible"  # 断言方式：检查追问回复至少包含每天/2小时/户外/时间任一关键词。
+    action: "expect_report_matches"  # 断言方式：检查最近助手回复至少包含每天/2小时/户外/时间任一关键词。
     any_keywords:
       - "每天"
       - "2小时"

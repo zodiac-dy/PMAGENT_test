@@ -8,6 +8,19 @@ enabled: true
 description: "验证统一入口 API 对空输入、缺字段、错误 previous_response_id 和非法图片 URL 返回稳定错误 envelope。"
 steps:
   -
+    name: "空登录凭据"
+    # 动作说明：提交空用户名和密码，验证认证接口在凭据校验阶段返回统一错误而不会影响当前测试会话。
+    action: "api_request"
+    method: "POST"
+    path: "/api/v1/auth/login"
+    expected_status: 422
+    json_body:
+      username: ""
+      password: ""
+    all_keywords:
+      - "error"
+      - "validation_error"
+  -
     name: "空 input"
     # 动作说明：向统一 chat 接口发送 input: []，模拟完全没有用户输入的非法请求。
     action: "api_request" # 发起 POST /api/v1/chat 请求。
@@ -103,3 +116,7 @@ metadata:
       input_id: "NAPI-003"
       input: "错误 previous_response_id、非法图片 URL。"
       assertion: "返回稳定错误；不会沿用或污染其他 conversation。"
+    -
+      input_id: "NAPI-005"
+      input: "空用户名与空密码。"
+      assertion: "登录接口返回 422 validation_error；不会创建新会话或影响自动测试已建立的会话。"

@@ -21,6 +21,10 @@ from .models import (
 
 IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp"}
 PLACEHOLDER_PATTERN = re.compile(r"\{\{([^{}]+)\}\}")
+FRAMEWORK_RUNTIME_VARIABLES = {
+    "database_patient_id",
+    "database_patient_name",
+}
 
 REFRACTION_SETTINGS: Dict[str, Dict[str, Any]] = {
     "散瞳电脑验光": {
@@ -129,7 +133,7 @@ def _referenced_asset_keys(
 
 
 def _saved_field_names(case: CaseSpec) -> set[str]:
-    names: set[str] = set()
+    names = set(FRAMEWORK_RUNTIME_VARIABLES)
     for step in case.steps:
         names.update(step.save_fields)
         _collect_nested_save_field_names(step.request_steps, names)

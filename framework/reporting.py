@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Iterable, List
 from urllib.parse import urlencode, urlsplit, urlunsplit
 
-from .models import CaseResult
+from .models import CaseResult, PMAgentBaselineConfig
 from .performance_reporting import render_performance_summary
 from .utils import local_timestamp, natural_sort_key
 
@@ -17,8 +17,9 @@ def build_summary(
     started_at: str,
     duration: float,
     base_url: str,
+    pmagent_baseline: PMAgentBaselineConfig | None = None,
 ) -> dict:
-    rows = sorted(results, key=lambda result: natural_sort_key(result.case_id))
+    rows = sorted(results, key=_result_sort_key)
     counts = {
         status: sum(result.status == status for result in rows)
         for status in ("passed", "failed", "skipped")
@@ -28,12 +29,16 @@ def build_summary(
         "finished_at": local_timestamp(),
         "duration_seconds": round(duration, 3),
         "base_url": base_url,
+        "pmagent_baseline": (
+            pmagent_baseline.model_dump() if pmagent_baseline is not None else None
+        ),
         "total": len(rows),
         **counts,
         "results": [
             {
                 "case_id": result.case_id,
                 "title": result.title,
+                "case_directory": result.case_directory,
                 "module": result.module,
                 "description": result.description,
                 "status": result.status,
@@ -67,8 +72,15 @@ def write_summary(
     started_at: str,
     duration: float,
     base_url: str,
+    pmagent_baseline: PMAgentBaselineConfig | None = None,
 ) -> dict:
-    summary = build_summary(results, started_at, duration, base_url)
+    summary = build_summary(
+        results,
+        started_at,
+        duration,
+        base_url,
+        pmagent_baseline,
+    )
     details_dir = output_dir / "cases"
     details_dir.mkdir(parents=True, exist_ok=True)
     for result in results:
@@ -88,7 +100,7 @@ def _summary_html(summary: dict) -> str:
             "<tr>"
             f"<td><code>{html.escape(item['case_id'])}</code></td>"
             f"<td>{html.escape(item['title'])}</td>"
-            f"<td>{html.escape(item['module'])}</td>"
+            f"<td>{html.escape(item['case_directory'] or item['module'])}</td>"
             f"<td>{conversation}</td>"
             f'<td><a href="{html.escape(item["detail_url"])}" target="_blank" rel="noopener noreferrer">查看详情</a></td>'
             f'<td><span class="status {status}">{status.upper()}</span></td>'
@@ -97,6 +109,7 @@ def _summary_html(summary: dict) -> str:
             f"<td>{run_notes}</td>"
             "</tr>"
         )
+    baseline = _baseline_html(summary.get("pmagent_baseline"))
     return f"""<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
 <title>PMAGENT 自动化测试报告</title>
@@ -109,13 +122,30 @@ code{{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size
 </style></head><body>
 <h1>PMAGENT 网页自动化测试报告</h1>
 <p>开始：{html.escape(summary['started_at'])} · 结束：{html.escape(summary['finished_at'])} · 耗时：{summary['duration_seconds']:.2f}s</p>
+{baseline}
 <p class="hint">conversation_ids 可点击打开 PMAGENT 前端历史板块并自动按该 ID 搜索；每个用例都可以通过“查看详情”进入本次请求、指标表、页面输出和断言。</p>
 <div class="cards"><div class="card"><div class="number">{summary['total']}</div>总数</div>
 <div class="card"><div class="number passed">{summary['passed']}</div>通过</div>
 <div class="card"><div class="number failed">{summary['failed']}</div>失败</div>
 <div class="card"><div class="number skipped">{summary['skipped']}</div>跳过</div></div>
-<table><thead><tr><th>Case ID</th><th>名称</th><th>模块</th><th>conversation_ids</th><th>详情</th><th>状态</th><th>耗时</th><th>用例说明</th><th>运行说明</th></tr></thead>
+<table><thead><tr><th>Case ID</th><th>名称</th><th>模块层级</th><th>conversation_ids</th><th>详情</th><th>状态</th><th>耗时</th><th>用例说明</th><th>运行说明</th></tr></thead>
 <tbody>{''.join(rows)}</tbody></table></body></html>"""
+
+
+def _result_sort_key(result: CaseResult) -> tuple:
+    directory = result.case_directory or result.module
+    return natural_sort_key(directory), natural_sort_key(result.case_id)
+
+
+def _baseline_html(baseline: dict | None) -> str:
+    if not baseline:
+        return ""
+    return (
+        '<p class="hint">PMAGENT 基线：'
+        f"<code>{html.escape(baseline['branch'])}@{html.escape(baseline['commit'])}</code> · "
+        f"{html.escape(baseline['committed_at'])} · "
+        f"{html.escape(baseline['subject'])}</p>"
+    )
 
 
 def _conversation_cell(item: dict) -> str:
@@ -162,6 +192,7 @@ def _conversation_url(base_url: str, module: str, conversation_id: str | None) -
             if module == "ai_clinic" or conversation_id.startswith("conv_sess")
             else "history",
             "q": conversation_id,
+            "auto_search": "1",
         }
     )
     parts = urlsplit(base_url)
@@ -224,7 +255,7 @@ table{{border-collapse:collapse;width:100%}}th,td{{padding:8px;border-bottom:1px
 </style></head><body>
 <p><a href="../summary.html">返回总览</a></p>
 <h1><code>{html.escape(result.case_id)}</code> {html.escape(result.title)}</h1>
-<p><span class="status {status}">{status.upper()}</span> · 模块：<code>{html.escape(result.module)}</code> · 耗时：{result.duration_seconds:.2f}s · attempt {result.attempt}</p>
+<p><span class="status {status}">{status.upper()}</span> · 模块：<code>{html.escape(result.case_directory or result.module)}</code> · 耗时：{result.duration_seconds:.2f}s · attempt {result.attempt}</p>
 <p>{html.escape(result.description)}</p>
 <p>目标：<code>{html.escape(result.url)}</code></p>
 <p>conversation_ids：<br>{conversations}</p>

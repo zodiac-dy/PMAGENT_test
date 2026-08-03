@@ -1,16 +1,49 @@
-# 测什么：测量 AI 诊室眼底材料卡及材料解读组件的单次响应时间，并在 10 个用户同时提交双眼眼底图时观察瞬时响应。
-# 怎么断言：每个用户独立创建 session、触发 fundus_upload 材料卡并上传真实双眼眼底图；必须返回 done、右眼/左眼眼底材料报告和状态字段，成功率为 100%。
+# 测什么：测量 AI 诊室眼底材料卡及材料解读组件的单次响应时间，并在 10 个用户同时提交两张眼别未标注的患者资产时观察瞬时响应。
+# 怎么断言：先上传两张患者资产；每个用户独立创建 session、触发 fundus_upload 并通过 unknown_eye_asset_ids 提交，必须返回稳定完成事件和可继续状态。
 case_id: "E1-012"
 title: "AI 诊室眼底材料卡单次与瞬时并发"
 module: "performance"
 enabled: true
+requires_database: true
 description: "测量 AI 诊室眼底材料卡和眼底材料解读链路的单次响应时间，并验证 10 个用户同时提交眼底图时的基础承载能力。"
 required_assets:
   - "双眼眼底图"
 steps:
   -
+    name: "准备压力测试第一张眼底资产"
+    action: "api_request"
+    method: "POST"
+    path: "/api/v1/assets"
+    form_fields:
+      kind: "fundus"
+    multipart_file:
+      field: "file"
+      asset: "双眼眼底图"
+      asset_index: 0
+      filename: "load-test-fundus-1.png"
+      media_type: "image/png"
+    expected_status: 201
+    save_fields:
+      fundus_asset_1_id: "id"
+  -
+    name: "准备压力测试第二张眼底资产"
+    action: "api_request"
+    method: "POST"
+    path: "/api/v1/assets"
+    form_fields:
+      kind: "fundus"
+    multipart_file:
+      field: "file"
+      asset: "双眼眼底图"
+      asset_index: 1
+      filename: "load-test-fundus-2.png"
+      media_type: "image/png"
+    expected_status: 201
+    save_fields:
+      fundus_asset_2_id: "id"
+  -
     name: "眼底材料卡单次基线：1 用户 1 并发"
-    # 动作说明：单个用户进入眼底材料卡并上传真实右眼、左眼眼底图，触发诊室材料解读。
+    # 动作说明：单个用户进入眼底材料卡并上传两张眼别未标注的眼底图，触发诊室材料解读。
     action: "api_load_test"
     warmup_requests: 0
     total_requests: 1
@@ -35,9 +68,18 @@ steps:
         json_body:
           session_id: "{{session_id}}"
           message:
-            text: "10岁女孩，双眼看黑板模糊一个月，没有眼痛；我已经准备好右眼和左眼眼底照相图片，请在 AI 诊室收集眼底材料。"
+            text: "当前患者双眼看黑板模糊一个月，没有眼痛；我已经准备好两张未标注眼别的眼底照相图片，请在 AI 诊室收集眼底材料。"
             images: []
         all_keywords: ["done", "red_flag_screening"]
+      -
+        name: "保存诊室会话 ID"
+        method: "POST"
+        path: "/api/v1/sessions/{{session_id}}/active-child"
+        expected_status: 200
+        json_body:
+          tab_key: "clinic"
+        save_fields:
+          conversation_id: "conversation_id"
       -
         name: "进入眼底材料卡"
         method: "POST"
@@ -47,11 +89,22 @@ steps:
           session_id: "{{session_id}}"
           question_id: "red_flag_screening"
           multi_choice_answers: ["none"]
-        all_keywords: ["done", "fundus_upload", "pending_input"]
+        all_keywords: ["done"]
+        any_keywords: ["processing", "queued", "pending_input"]
+      -
+        name: "推进到眼底材料卡"
+        action: "api_clinic_advance"
+        path: "/api/v1/chat/clinic/runtime-state?session_id={{session_id}}"
+        target_input_kind: "fundus_upload"
+        expected_status: 200
+        all_keywords: ["fundus_upload", "pending_input", "succeeded"]
+        none_keywords: ["failed", "timed_out", "cancelled"]
         save_fields:
           question_id: "pending_input.question_id"
+        timeout_seconds: 300
+        poll_interval_seconds: 2
       -
-        name: "提交双眼眼底图材料"
+        name: "提交两张眼别未标注眼底图材料"
         method: "POST"
         path: "/api/v1/chat/clinic/structured-submit"
         expected_status: 200
@@ -59,17 +112,25 @@ steps:
           session_id: "{{session_id}}"
           question_id: "{{question_id}}"
           fundus_upload_submission:
-            right_eye_image: "{{base64:双眼眼底图:0}}"
-            left_eye_image: "{{base64:双眼眼底图:1}}"
-            unknown_eye_images: []
-            note: "自动化瞬时压力测试眼底材料。"
-        all_keywords: ["done", "rendered_report", "has_report", "眼底"]
-        any_keywords: ["右眼", "左眼", "继续问诊", "下一步"]
+            unknown_eye_asset_ids:
+              - "{{fundus_asset_1_id}}"
+              - "{{fundus_asset_2_id}}"
+            note: "自动化瞬时压力测试：两张眼别未标注的眼底材料。"
+        all_keywords: ["done"]
+        any_keywords: ["pending_input", "has_report", "rendered_report", "finished"]
+        none_keywords: ["event: error"]
+    request_cleanup_steps:
+      -
+        name: "清理本次诊室会话"
+        method: "DELETE"
+        path: "/api/v1/chat/clinic/conversations/{{conversation_id}}"
+        expected_statuses: [200, 404]
+        any_keywords: ["deleted", "error"]
     min_success_rate: 1.0
     max_p95_seconds: 1500.0
   -
     name: "眼底材料卡瞬时请求：10 用户 10 并发"
-    # 动作说明：10 个用户同时进入眼底材料卡并上传双眼眼底图，观察诊室视觉模型、预测和材料报告链路的瞬时响应。
+    # 动作说明：10 个用户同时进入眼底材料卡并上传两张眼别未标注的眼底图，观察诊室视觉模型、预测和材料报告链路的瞬时响应。
     action: "api_load_test"
     warmup_requests: 0
     total_requests: 10
@@ -94,9 +155,18 @@ steps:
         json_body:
           session_id: "{{session_id}}"
           message:
-            text: "10岁女孩，双眼看黑板模糊一个月，没有眼痛；我已经准备好右眼和左眼眼底照相图片，请在 AI 诊室收集眼底材料。"
+            text: "当前患者双眼看黑板模糊一个月，没有眼痛；我已经准备好两张未标注眼别的眼底照相图片，请在 AI 诊室收集眼底材料。"
             images: []
         all_keywords: ["done", "red_flag_screening"]
+      -
+        name: "保存诊室会话 ID"
+        method: "POST"
+        path: "/api/v1/sessions/{{session_id}}/active-child"
+        expected_status: 200
+        json_body:
+          tab_key: "clinic"
+        save_fields:
+          conversation_id: "conversation_id"
       -
         name: "进入眼底材料卡"
         method: "POST"
@@ -106,11 +176,22 @@ steps:
           session_id: "{{session_id}}"
           question_id: "red_flag_screening"
           multi_choice_answers: ["none"]
-        all_keywords: ["done", "fundus_upload", "pending_input"]
+        all_keywords: ["done"]
+        any_keywords: ["processing", "queued", "pending_input"]
+      -
+        name: "推进到眼底材料卡"
+        action: "api_clinic_advance"
+        path: "/api/v1/chat/clinic/runtime-state?session_id={{session_id}}"
+        target_input_kind: "fundus_upload"
+        expected_status: 200
+        all_keywords: ["fundus_upload", "pending_input", "succeeded"]
+        none_keywords: ["failed", "timed_out", "cancelled"]
         save_fields:
           question_id: "pending_input.question_id"
+        timeout_seconds: 300
+        poll_interval_seconds: 2
       -
-        name: "提交双眼眼底图材料"
+        name: "提交两张眼别未标注眼底图材料"
         method: "POST"
         path: "/api/v1/chat/clinic/structured-submit"
         expected_status: 200
@@ -118,14 +199,41 @@ steps:
           session_id: "{{session_id}}"
           question_id: "{{question_id}}"
           fundus_upload_submission:
-            right_eye_image: "{{base64:双眼眼底图:0}}"
-            left_eye_image: "{{base64:双眼眼底图:1}}"
-            unknown_eye_images: []
-            note: "自动化瞬时压力测试眼底材料。"
-        all_keywords: ["done", "rendered_report", "has_report", "眼底"]
-        any_keywords: ["右眼", "左眼", "继续问诊", "下一步"]
+            unknown_eye_asset_ids:
+              - "{{fundus_asset_1_id}}"
+              - "{{fundus_asset_2_id}}"
+            note: "自动化瞬时压力测试：两张眼别未标注的眼底材料。"
+        all_keywords: ["done"]
+        any_keywords: ["pending_input", "has_report", "rendered_report", "finished"]
+        none_keywords: ["event: error"]
+    request_cleanup_steps:
+      -
+        name: "清理本次诊室会话"
+        method: "DELETE"
+        path: "/api/v1/chat/clinic/conversations/{{conversation_id}}"
+        expected_statuses: [200, 404]
+        any_keywords: ["deleted", "error"]
     min_success_rate: 1.0
     max_p95_seconds: 2400.0
+cleanup_steps:
+  -
+    name: "归档压力测试第一张眼底资产"
+    action: "api_request"
+    method: "PATCH"
+    path: "/api/v1/assets/{{fundus_asset_1_id}}"
+    expected_status: 200
+    json_body:
+      archived: true
+    all_keywords: ["archived"]
+  -
+    name: "归档压力测试第二张眼底资产"
+    action: "api_request"
+    method: "PATCH"
+    path: "/api/v1/assets/{{fundus_asset_2_id}}"
+    expected_status: 200
+    json_body:
+      archived: true
+    all_keywords: ["archived"]
 metadata:
   source_doc: "../测试方案.md"
   source_case: "E1-012"

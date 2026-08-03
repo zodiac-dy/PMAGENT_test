@@ -1,13 +1,29 @@
-# 测什么：测量 AI 诊室验光材料卡及材料解读组件的单次响应时间，并在 10 个用户同时提交验光材料时观察瞬时响应。
-# 怎么断言：每个用户独立创建 session、触发 refraction_auto_upload 材料卡并上传真实验光图；必须返回 done、验光材料结果和可继续问诊状态，成功率为 100%。
+# 测什么：测量 AI 诊室验光材料卡及材料解读组件的单次响应时间，并在 10 个用户同时提交同一患者验光资产时观察瞬时响应。
+# 怎么断言：先上传一次患者验光资产；每个用户独立创建 session、触发 refraction_auto_upload 并提交 asset_ids，必须返回 done、验光材料结果和可继续问诊状态。
 case_id: "E1-011"
 title: "AI 诊室验光材料卡单次与瞬时并发"
 module: "performance"
 enabled: true
+requires_database: true
 description: "测量 AI 诊室验光材料卡、OCR 和材料解读链路的单次响应时间，并验证 10 个用户同时提交验光材料时的基础承载能力。"
 required_assets:
   - "非散瞳电脑验光"
 steps:
+  -
+    name: "准备压力测试验光患者资产"
+    action: "api_request"
+    method: "POST"
+    path: "/api/v1/assets"
+    form_fields:
+      kind: "refraction"
+    multipart_file:
+      field: "file"
+      asset: "非散瞳电脑验光"
+      filename: "load-test-refraction.jpeg"
+      media_type: "image/jpeg"
+    expected_status: 201
+    save_fields:
+      refraction_asset_id: "id"
   -
     name: "验光材料卡单次基线：1 用户 1 并发"
     # 动作说明：单个用户进入验光材料卡并上传真实非散瞳电脑验光图，触发诊室材料解读。
@@ -35,9 +51,18 @@ steps:
         json_body:
           session_id: "{{session_id}}"
           message:
-            text: "8岁男孩，双眼看远处和黑板模糊一个月，没有眼痛；手里已有医院电脑验光单，请在 AI 诊室收集验光材料。"
+            text: "当前患者双眼看远处和黑板模糊一个月，没有眼痛；手里已有医院电脑验光单，请在 AI 诊室收集验光材料。"
             images: []
         all_keywords: ["done", "red_flag_screening"]
+      -
+        name: "保存诊室会话 ID"
+        method: "POST"
+        path: "/api/v1/sessions/{{session_id}}/active-child"
+        expected_status: 200
+        json_body:
+          tab_key: "clinic"
+        save_fields:
+          conversation_id: "conversation_id"
       -
         name: "进入验光材料卡"
         method: "POST"
@@ -47,9 +72,20 @@ steps:
           session_id: "{{session_id}}"
           question_id: "red_flag_screening"
           multi_choice_answers: ["none"]
-        all_keywords: ["done", "refraction_auto_upload", "pending_input"]
+        all_keywords: ["done"]
+        any_keywords: ["processing", "queued", "pending_input"]
+      -
+        name: "推进到验光材料卡"
+        action: "api_clinic_advance"
+        path: "/api/v1/chat/clinic/runtime-state?session_id={{session_id}}"
+        target_input_kind: "refraction_auto_upload"
+        expected_status: 200
+        all_keywords: ["refraction_auto_upload", "pending_input", "succeeded"]
+        none_keywords: ["failed", "timed_out", "cancelled"]
         save_fields:
           question_id: "pending_input.question_id"
+        timeout_seconds: 300
+        poll_interval_seconds: 2
       -
         name: "提交真实验光材料"
         method: "POST"
@@ -59,11 +95,19 @@ steps:
           session_id: "{{session_id}}"
           question_id: "{{question_id}}"
           refraction_auto_upload_submission:
-            images: ["{{base64:非散瞳电脑验光}}"]
+            asset_ids: ["{{refraction_asset_id}}"]
             cycloplegia: "非散瞳"
             note: "自动化瞬时压力测试验光材料。"
-        all_keywords: ["done", "验光", "pending_input", "has_report"]
-        any_keywords: ["继续问诊", "未提供验光单", "下一步", "主觉验光"]
+        all_keywords: ["done"]
+        any_keywords: ["pending_input", "has_report", "rendered_report", "finished"]
+        none_keywords: ["event: error"]
+    request_cleanup_steps:
+      -
+        name: "清理本次诊室会话"
+        method: "DELETE"
+        path: "/api/v1/chat/clinic/conversations/{{conversation_id}}"
+        expected_statuses: [200, 404]
+        any_keywords: ["deleted", "error"]
     min_success_rate: 1.0
     max_p95_seconds: 1200.0
   -
@@ -93,9 +137,18 @@ steps:
         json_body:
           session_id: "{{session_id}}"
           message:
-            text: "8岁男孩，双眼看远处和黑板模糊一个月，没有眼痛；手里已有医院电脑验光单，请在 AI 诊室收集验光材料。"
+            text: "当前患者双眼看远处和黑板模糊一个月，没有眼痛；手里已有医院电脑验光单，请在 AI 诊室收集验光材料。"
             images: []
         all_keywords: ["done", "red_flag_screening"]
+      -
+        name: "保存诊室会话 ID"
+        method: "POST"
+        path: "/api/v1/sessions/{{session_id}}/active-child"
+        expected_status: 200
+        json_body:
+          tab_key: "clinic"
+        save_fields:
+          conversation_id: "conversation_id"
       -
         name: "进入验光材料卡"
         method: "POST"
@@ -105,9 +158,20 @@ steps:
           session_id: "{{session_id}}"
           question_id: "red_flag_screening"
           multi_choice_answers: ["none"]
-        all_keywords: ["done", "refraction_auto_upload", "pending_input"]
+        all_keywords: ["done"]
+        any_keywords: ["processing", "queued", "pending_input"]
+      -
+        name: "推进到验光材料卡"
+        action: "api_clinic_advance"
+        path: "/api/v1/chat/clinic/runtime-state?session_id={{session_id}}"
+        target_input_kind: "refraction_auto_upload"
+        expected_status: 200
+        all_keywords: ["refraction_auto_upload", "pending_input", "succeeded"]
+        none_keywords: ["failed", "timed_out", "cancelled"]
         save_fields:
           question_id: "pending_input.question_id"
+        timeout_seconds: 300
+        poll_interval_seconds: 2
       -
         name: "提交真实验光材料"
         method: "POST"
@@ -117,13 +181,31 @@ steps:
           session_id: "{{session_id}}"
           question_id: "{{question_id}}"
           refraction_auto_upload_submission:
-            images: ["{{base64:非散瞳电脑验光}}"]
+            asset_ids: ["{{refraction_asset_id}}"]
             cycloplegia: "非散瞳"
             note: "自动化瞬时压力测试验光材料。"
-        all_keywords: ["done", "验光", "pending_input", "has_report"]
-        any_keywords: ["继续问诊", "未提供验光单", "下一步", "主觉验光"]
+        all_keywords: ["done"]
+        any_keywords: ["pending_input", "has_report", "rendered_report", "finished"]
+        none_keywords: ["event: error"]
+    request_cleanup_steps:
+      -
+        name: "清理本次诊室会话"
+        method: "DELETE"
+        path: "/api/v1/chat/clinic/conversations/{{conversation_id}}"
+        expected_statuses: [200, 404]
+        any_keywords: ["deleted", "error"]
     min_success_rate: 1.0
     max_p95_seconds: 1800.0
+cleanup_steps:
+  -
+    name: "归档压力测试验光资产"
+    action: "api_request"
+    method: "PATCH"
+    path: "/api/v1/assets/{{refraction_asset_id}}"
+    expected_status: 200
+    json_body:
+      archived: true
+    all_keywords: ["archived"]
 metadata:
   source_doc: "../测试方案.md"
   source_case: "E1-011"

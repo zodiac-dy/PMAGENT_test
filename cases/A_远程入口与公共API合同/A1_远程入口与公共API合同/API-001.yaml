@@ -54,6 +54,15 @@ steps:
       - "available_dates"
       - "recent_events"
   -
+    name: "GET authentication config"
+    # 动作说明：读取目标认证模式，确认自动测试启动时使用的认证探测合同可用。
+    action: "api_request"
+    method: "GET"
+    path: "/api/v1/auth/config"
+    expected_status: 200
+    all_keywords:
+      - "mode"
+  -
     name: "GET conversations smoke"
     # 动作说明：请求最近 1 条聊天会话列表，用作统一 chat 历史接口的轻量冒烟检查。
     action: "api_request" # 发起 GET /api/v1/chat/conversations?limit=1 请求。

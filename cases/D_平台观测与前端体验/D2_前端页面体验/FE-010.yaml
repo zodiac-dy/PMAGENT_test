@@ -1,21 +1,24 @@
-# 测什么：验证患者中心作为当前主导航 tab 可由深链直接打开，并展示稳定的分区入口。
-# 怎么断言：无论目标业务数据库处于启用或关闭状态，患者中心标题和档案/结果/记忆/图片分析分区均应可见。
+# 测什么：验证患者中心可由深链直接打开，并展示结构化档案、归档恢复、记忆审核和文件管理入口。
+# 怎么断言：患者中心标题、六个业务分区及“已归档档案”入口都必须可见，页面不得出现 undefined/NaN。
 case_id: "FE-010"
-title: "患者中心入口"
+title: "患者中心与归档入口"
 module: "frontend_component"
 enabled: true
-description: "验证患者中心深链和档案、检查结果、长期记忆、图片分析等稳定前端入口可用。"
+description: "验证患者中心深链、六个业务分区和已归档档案恢复入口可用。"
 steps:
   -
     name: "打开患者中心"
     action: "open_url"
     text: "/?tab=patient_center"
-    any_keywords:
+    all_keywords:
       - "患者中心"
       - "档案"
       - "检查结果"
       - "长期记忆"
+      - "记忆审核"
       - "图片分析"
+      - "文件"
+      - "已归档档案"
     none_keywords:
       - "undefined"
       - "NaN"

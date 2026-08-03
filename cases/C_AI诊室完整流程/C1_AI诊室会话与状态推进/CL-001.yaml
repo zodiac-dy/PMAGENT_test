@@ -1,11 +1,11 @@
-# 测什么：clinic session 的基础生命周期，包括创建会话、发送首条主诉、读取 active-child、读取 runtime-state 和重置 session。
-# 怎么断言：通过 API 状态码、session_id、active_child、runtime_state 和 reset 相关关键词确认生命周期合同稳定。
-# 非规范输入：NCL-004
+# 测什么：clinic session 生命周期及红旗多选题卡互斥冲突后的状态恢复。
+# 怎么断言：创建会话并触发红旗卡后提交 none+flashes，确认状态仍停留在 red_flag_screening；随后读取 active-child/runtime-state 并重置 session。
+# 非规范输入：NCL-003, NCL-004
 case_id: "CL-001"
-title: "clinic session 生命周期"
+title: "clinic session 生命周期与题卡冲突恢复"
 module: "api_contract"
 enabled: true
-description: "验证 clinic session 创建、active-child、runtime-state 和 reset 的基本生命周期合同。"
+description: "验证 clinic session 创建、红旗题卡互斥冲突恢复、active-child、runtime-state 和 reset 的完整生命周期合同。"
 steps:
   -
     name: "创建 clinic session"
@@ -37,7 +37,30 @@ steps:
     all_keywords:
       - "message"
       - "done"
+      - "red_flag_screening"
+      - "multi_choice"
     timeout_seconds: 120
+  -
+    name: "提交互斥冲突选项"
+    action: "api_request"
+    method: "POST"
+    path: "/api/v1/chat/clinic/structured-submit"
+    expected_status: 200
+    json_body:
+      session_id: "{{session_id}}"
+      question_id: "red_flag_screening"
+      multi_choice_answers:
+        - "none"
+        - "flashes"
+    all_keywords:
+      - "不能与其他选项同时选择"
+      - "请重新勾选"
+      - "done"
+      - "red_flag_screening"
+      - "pending_input"
+    none_keywords:
+      - "basic_info"
+      - "red_flag_notice"
   -
     name: "读取 active-child"
     action: "api_request"
@@ -65,6 +88,11 @@ steps:
     all_keywords:
       - "session_id"
       - "consultation_step"
+      - "red_flag_screening"
+      - "pending_input"
+    none_keywords:
+      - "basic_info"
+      - "red_flag_notice"
   -
     name: "重置 session"
     action: "api_request"
@@ -78,11 +106,15 @@ steps:
       - "reset"
 metadata:
   source_doc: "../测试方案.md"
-  source_case: "CL-001"
+  source_case: "CL-001（合并 CL-005）"
   coverage: "automated"
   prefix: "CL"
   section: "C1. AI 诊室会话与状态推进"
   nonstandard_inputs:
+    -
+      input_id: "NCL-003"
+      input: "多选互斥项“以上均无”和红旗选项“闪光感”同时提交。"
+      assertion: "返回稳定冲突提示；状态机停留在 red_flag_screening，不跳到 basic_info 或 red_flag_notice。"
     -
       input_id: "NCL-004"
       input: "不存在的 session_id、不匹配 tab、提交未知 question_id、重复提交。"

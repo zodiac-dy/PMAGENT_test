@@ -1,11 +1,11 @@
-# 测什么：验证启用业务数据库时，患者中心相关只读接口、输入校验和资产上传前的媒体类型校验保持稳定。
-# 怎么断言：该用例只读取数据或提交会在持久化前被拒绝的非法请求，不创建患者、资产、记忆或分析任务。
+# 测什么：验证业务数据库模式下患者中心、结构化眼科档案、档案归档恢复、记忆审核和资产接口合同。
+# 怎么断言：只操作配置中的自动测试专用患者；覆盖读取、非法输入拒绝以及归档预览→错误确认→归档→finally 恢复闭环。
 case_id: "API-007"
-title: "患者中心与资产安全合同"
+title: "患者中心、档案归档记忆与资产合同"
 module: "api_contract"
 enabled: true
 requires_database: true
-description: "验证业务数据库模式下的患者中心查询、输入校验和资产上传安全边界，不产生不可清理的业务数据。"
+description: "验证自动测试专用患者的眼科档案、归档恢复、记忆审核和资产上传安全边界，并在 finally 恢复被归档档案。"
 steps:
   -
     name: "读取数据库开发上下文"
@@ -23,6 +23,64 @@ steps:
     method: "GET"
     path: "/api/v1/patients"
     expected_status: 200
+  -
+    name: "读取患者结构化眼科档案"
+    action: "api_request"
+    method: "GET"
+    path: "/api/v1/patients/{{database_patient_id}}/clinical-profile"
+    expected_status: 200
+    all_keywords:
+      - "patient_id"
+      - "allergies_and_medications"
+      - "ocular_history"
+      - "surgery_or_trauma_history"
+      - "myopia_control_history"
+      - "family_eye_history"
+      - "notes"
+      - "version"
+  -
+    name: "拒绝非法眼科档案版本"
+    action: "api_request"
+    method: "PATCH"
+    path: "/api/v1/patients/{{database_patient_id}}/clinical-profile"
+    expected_status: 422
+    json_body:
+      version: 0
+    all_keywords:
+      - "error"
+      - "validation_error"
+      - "version"
+  -
+    name: "读取待处理记忆审核"
+    action: "api_request"
+    method: "GET"
+    path: "/api/v1/memory-reviews?patient_id={{database_patient_id}}&status=pending"
+    expected_status: 200
+  -
+    name: "拒绝非法记忆审核状态"
+    action: "api_request"
+    method: "GET"
+    path: "/api/v1/memory-reviews?patient_id={{database_patient_id}}&status=unknown"
+    expected_status: 422
+    all_keywords:
+      - "error"
+      - "validation_error"
+      - "status"
+  -
+    name: "拒绝不存在的记忆审核批次"
+    action: "api_request"
+    method: "POST"
+    path: "/api/v1/memory-reviews/00000000-0000-4000-8000-000000000098/resolve"
+    expected_status: 404
+    json_body:
+      patient_id: "{{database_patient_id}}"
+      items:
+        -
+          item_id: "00000000-0000-4000-8000-000000000097"
+          decision: "keep_existing"
+    all_keywords:
+      - "error"
+      - "memory_review_not_found"
   -
     name: "患者创建参数校验"
     action: "api_request"
@@ -59,6 +117,82 @@ steps:
       - "error"
       - "validation_error"
   -
+    name: "拒绝把结构化档案字段写成普通长期记忆"
+    action: "api_request"
+    method: "POST"
+    path: "/api/v1/memories?patient_id={{database_patient_id}}"
+    expected_status: 400
+    json_body:
+      memory_key: "既往眼病"
+      content: "自动化保留字段校验，不应写入。"
+    all_keywords:
+      - "error"
+      - "clinical_profile_field"
+  -
+    name: "拒绝非法手工记忆类别"
+    action: "api_request"
+    method: "POST"
+    path: "/api/v1/memories?patient_id={{database_patient_id}}"
+    expected_status: 422
+    json_body:
+      memory_key: "automation-invalid-category"
+      content: "自动化非法类别校验，不应写入。"
+      category: "trend"
+    all_keywords:
+      - "error"
+      - "validation_error"
+      - "category"
+  -
+    name: "读取档案归档影响预览"
+    action: "api_request"
+    method: "GET"
+    path: "/api/v1/patients/{{database_patient_id}}/archive-preview"
+    expected_status: 200
+    all_keywords:
+      - "patient_id"
+      - "display_name"
+      - "examinations"
+      - "files"
+      - "memories"
+      - "conversations"
+      - "clinic_conversations"
+      - "durable_jobs"
+      - "active_durable_jobs"
+  -
+    name: "拒绝错误档案归档确认名"
+    action: "api_request"
+    method: "DELETE"
+    path: "/api/v1/patients/{{database_patient_id}}"
+    expected_status: 422
+    json_body:
+      confirmation_name: "错误的自动测试患者名"
+    all_keywords:
+      - "error"
+      - "patient_archive_confirmation_mismatch"
+  -
+    name: "归档自动测试专用患者"
+    action: "api_request"
+    method: "DELETE"
+    path: "/api/v1/patients/{{database_patient_id}}"
+    expected_status: 200
+    json_body:
+      confirmation_name: "{{database_patient_name}}"
+    all_keywords:
+      - "patient_id"
+      - "archived_at"
+      - "cancelled_durable_jobs"
+    save_fields:
+      archived_patient_id: "patient_id"
+  -
+    name: "读取已归档患者列表"
+    action: "api_request"
+    method: "GET"
+    path: "/api/v1/patients/archived"
+    expected_status: 200
+    all_keywords:
+      - "{{database_patient_name}}"
+      - "archived_at"
+  -
     name: "图片分析任务参数校验"
     action: "api_request"
     method: "POST"
@@ -89,15 +223,25 @@ steps:
     all_keywords:
       - "error"
       - "invalid_asset_media_type"
+cleanup_steps:
+  -
+    name: "恢复已归档自动测试专用患者"
+    action: "api_request"
+    method: "POST"
+    path: "/api/v1/patients/{{archived_patient_id}}/restore"
+    expected_status: 200
+    all_keywords:
+      - "{{database_patient_name}}"
+      - "version"
 metadata:
   source_doc: "../测试方案.md"
   source_case: "API-007"
   coverage: "automated"
   prefix: "API"
   section: "A. 远程入口与公共 API 合同"
-  execution_guard: "requires_database；默认跳过，需显式启用 database_testing.enabled"
+  execution_guard: "requires_database；仅在 database_testing.enabled=true 的本地开发身份下运行"
   nonstandard_inputs:
     -
       input_id: "NAPI-004"
-      input: "空患者姓名、空长期记忆、非法 UUID、以 text/plain 上传本地图片样本。"
-      assertion: "请求在任何持久化前返回统一 error envelope，不创建患者、记忆、任务或资产。"
+      input: "错误归档确认名、非法档案版本/审核状态、缺失审核批次、结构化档案保留键、非法记忆类别、非法 UUID、text/plain 文件。"
+      assertion: "错误输入在持久化前返回统一 error envelope；规范归档只作用于专用患者，且 finally 恢复。"

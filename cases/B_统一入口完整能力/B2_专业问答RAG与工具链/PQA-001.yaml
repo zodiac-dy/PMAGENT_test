@@ -12,7 +12,7 @@ steps:
     text: "远视储备是什么意思？怎么判断孩子远视储备不足？"
   -
     name: "检查 QA 回答"
-    action: "expect_visible"  # 断言方式：检查回复至少包含远视储备/近视/年龄/屈光任一关键词。
+    action: "expect_report_matches"  # 断言方式：检查最近助手回复至少包含远视储备/近视/年龄/屈光任一关键词。
     any_keywords:
       - "远视储备"
       - "近视"

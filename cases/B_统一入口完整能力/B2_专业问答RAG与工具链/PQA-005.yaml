@@ -12,7 +12,7 @@ steps:
     text: "今天是几号？请用当前日期回答，并说明复查计划如何安排。"
   -
     name: "检查日期回答"
-    action: "expect_visible"  # 断言方式：检查回复至少包含 2026/今天/日期/复查任一关键词。
+    action: "expect_report_matches"  # 断言方式：检查最近助手回复至少包含 2026/今天/日期/复查任一关键词。
     any_keywords:
       - "2026"
       - "今天"

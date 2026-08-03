@@ -4,11 +4,12 @@ case_id: "E1-009"
 title: "AI 诊室诊断图规划单次与瞬时并发"
 module: "performance"
 enabled: true
+requires_database: true
 description: "测量 AI 诊室诊断推理图规划组件的单次响应时间，并验证 10 个问诊会话同时进入诊断图阶段时的基础承载能力。"
 steps:
   -
     name: "诊断图规划单次基线：1 用户 1 并发"
-    # 动作说明：单个用户使用包含年龄、性别、病程和眼别的主诉，提交无红旗选项并触发诊断图规划。
+    # 动作说明：单个用户复用患者档案中的人口学信息，提交无红旗选项并等待 durable planner 完成诊断图规划。
     action: "api_load_test"
     warmup_requests: 0
     total_requests: 1
@@ -33,9 +34,18 @@ steps:
         json_body:
           session_id: "{{session_id}}"
           message:
-            text: "8岁男孩，双眼看黑板模糊一个月，没有眼痛，双眼都受影响。"
+            text: "当前患者双眼看黑板模糊一个月，没有眼痛，双眼都受影响。"
             images: []
         all_keywords: ["done", "red_flag_screening"]
+      -
+        name: "保存诊室会话 ID"
+        method: "POST"
+        path: "/api/v1/sessions/{{session_id}}/active-child"
+        expected_status: 200
+        json_body:
+          tab_key: "clinic"
+        save_fields:
+          conversation_id: "conversation_id"
       -
         name: "提交无红旗并规划诊断图"
         method: "POST"
@@ -46,7 +56,24 @@ steps:
           question_id: "red_flag_screening"
           multi_choice_answers: ["none"]
         all_keywords: ["done"]
-        any_keywords: ["diagnostic_graph", "pending_input", "题卡", "验光", "眼底", "下一步"]
+        any_keywords: ["processing", "queued", "pending_input"]
+      -
+        name: "等待诊断图首张题卡"
+        action: "api_clinic_advance"
+        path: "/api/v1/chat/clinic/runtime-state?session_id={{session_id}}"
+        target_input_kind: "diagnostic_input"
+        expected_status: 200
+        all_keywords: ["diagnostic_graph", "pending_input", "succeeded"]
+        none_keywords: ["cancelled"]
+        timeout_seconds: 300
+        poll_interval_seconds: 2
+    request_cleanup_steps:
+      -
+        name: "清理本次诊室会话"
+        method: "DELETE"
+        path: "/api/v1/chat/clinic/conversations/{{conversation_id}}"
+        expected_statuses: [200, 404]
+        any_keywords: ["deleted", "error"]
     min_success_rate: 1.0
     max_p95_seconds: 720.0
   -
@@ -76,9 +103,18 @@ steps:
         json_body:
           session_id: "{{session_id}}"
           message:
-            text: "8岁男孩，双眼看黑板模糊一个月，没有眼痛，双眼都受影响。"
+            text: "当前患者双眼看黑板模糊一个月，没有眼痛，双眼都受影响。"
             images: []
         all_keywords: ["done", "red_flag_screening"]
+      -
+        name: "保存诊室会话 ID"
+        method: "POST"
+        path: "/api/v1/sessions/{{session_id}}/active-child"
+        expected_status: 200
+        json_body:
+          tab_key: "clinic"
+        save_fields:
+          conversation_id: "conversation_id"
       -
         name: "提交无红旗并规划诊断图"
         method: "POST"
@@ -89,7 +125,24 @@ steps:
           question_id: "red_flag_screening"
           multi_choice_answers: ["none"]
         all_keywords: ["done"]
-        any_keywords: ["diagnostic_graph", "pending_input", "题卡", "验光", "眼底", "下一步"]
+        any_keywords: ["processing", "queued", "pending_input"]
+      -
+        name: "等待诊断图首张题卡"
+        action: "api_clinic_advance"
+        path: "/api/v1/chat/clinic/runtime-state?session_id={{session_id}}"
+        target_input_kind: "diagnostic_input"
+        expected_status: 200
+        all_keywords: ["diagnostic_graph", "pending_input", "succeeded"]
+        none_keywords: ["cancelled"]
+        timeout_seconds: 300
+        poll_interval_seconds: 2
+    request_cleanup_steps:
+      -
+        name: "清理本次诊室会话"
+        method: "DELETE"
+        path: "/api/v1/chat/clinic/conversations/{{conversation_id}}"
+        expected_statuses: [200, 404]
+        any_keywords: ["deleted", "error"]
     min_success_rate: 1.0
     max_p95_seconds: 1200.0
 metadata:

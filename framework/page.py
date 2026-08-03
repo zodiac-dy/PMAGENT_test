@@ -144,7 +144,14 @@ class PMAgentPage:
         )
         file_input.set_input_files([str(path) for path in paths])
 
-    def send_message(self, text: str | None, image_paths: List[Path], timeout_seconds: int) -> str:
+    def send_message(
+        self,
+        text: str | None,
+        image_paths: List[Path],
+        timeout_seconds: int,
+        *,
+        allow_visible_error: bool = False,
+    ) -> str:
         before = self.main_text()
         before_error = self.visible_error_text()
         assistant_count = self.assistant_count()
@@ -170,6 +177,7 @@ class PMAgentPage:
             before,
             timeout_seconds,
             before_error_text=before_error,
+            allow_visible_error=allow_visible_error,
         )
 
     def expect_send_disabled(self, text: str | None, image_paths: List[Path]) -> str:
@@ -195,6 +203,7 @@ class PMAgentPage:
         timeout_seconds: int,
         *,
         before_error_text: str | None = None,
+        allow_visible_error: bool = False,
     ) -> str:
         deadline = time.monotonic() + timeout_seconds
         last_reply = ""
@@ -205,10 +214,11 @@ class PMAgentPage:
             else before_error_text
         )
         while time.monotonic() < deadline:
-            current = self.main_text()
             current_error = self.visible_error_text()
-            if current != before_text and current_error and current_error != baseline_error:
-                return current
+            if current_error and current_error != baseline_error:
+                if allow_visible_error:
+                    return self.main_text()
+                raise PageInteractionError(f"页面请求失败：{current_error}")
 
             assistants = self.page.get_by_test_id("chat-message-assistant")
             count = assistants.count()
@@ -299,7 +309,6 @@ class PMAgentPage:
         return found[0]
 
     def choose_option(self, names: List[str], submit_button: str | None = None) -> str:
-        before_error = self.visible_error_text()
         main = self._unique(self.page.get_by_role("main"), "主内容区")
         name, locator = self._find_named_candidate(
             names,

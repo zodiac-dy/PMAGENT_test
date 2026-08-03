@@ -90,6 +90,7 @@ class LoadTestExecutor:
                 "headers": headers,
                 "json_body": body,
                 "request_steps": step.request_steps,
+                "request_cleanup_steps": step.request_cleanup_steps,
                 "request_variants": step.request_variants,
                 "sequence_mode": sequence_mode,
                 "variant_mode": variant_mode,
@@ -111,6 +112,7 @@ class LoadTestExecutor:
                     headers=headers,
                     body=body,
                     request_steps=step.request_steps,
+                    request_cleanup_steps=step.request_cleanup_steps,
                     request_variants=step.request_variants,
                     assets=assets,
                     variables=variables,
@@ -169,6 +171,7 @@ class LoadTestExecutor:
                         headers=headers,
                         body=body,
                         request_steps=step.request_steps,
+                        request_cleanup_steps=step.request_cleanup_steps,
                         request_variants=step.request_variants,
                         assets=assets,
                         variables=variables,
@@ -384,6 +387,7 @@ class LoadTestExecutor:
                 "error": result.get("error"),
                 "missing": result.get("missing"),
                 "found_forbidden": result.get("found_forbidden"),
+                "request_cleanup": result.get("request_cleanup", []),
                 "body_excerpt": str(result.get("body_excerpt") or "")[
                     :MAX_FAILURE_BODY_CHARS
                 ],
@@ -433,6 +437,10 @@ class LoadTestExecutor:
                 "passed": sum(bool(result["passed"]) for result in warmup_results),
                 "failed": sum(not bool(result["passed"]) for result in warmup_results),
             },
+            "request_cleanup": {
+                "warmup": self._cleanup_metrics(warmup_results),
+                "load": self._cleanup_metrics(load_results),
+            },
             "metrics": {
                 "total": len(load_results),
                 "passed": success_count,
@@ -473,6 +481,27 @@ class LoadTestExecutor:
             ),
         }
         return json.dumps(summary, ensure_ascii=False, indent=2)
+
+    @staticmethod
+    def _cleanup_metrics(results: List[Dict[str, object]]) -> Dict[str, int]:
+        cleanup_records = [
+            record
+            for result in results
+            for record in result.get("request_cleanup", [])
+            if isinstance(record, dict)
+        ]
+        return {
+            "total": len(cleanup_records),
+            "passed": sum(
+                record.get("status") == "passed" for record in cleanup_records
+            ),
+            "failed": sum(
+                record.get("status") == "failed" for record in cleanup_records
+            ),
+            "skipped": sum(
+                record.get("status") == "skipped" for record in cleanup_records
+            ),
+        }
 
     def _group_metrics(
         self, results: List[Dict[str, object]], *, wall_seconds: float

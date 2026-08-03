@@ -15,7 +15,7 @@ steps:
     timeout_seconds: 120
   -
     name: "检查主觉验光"
-    action: "expect_visible"  # 断言方式：检查回复至少包含主觉验光/最佳矫正视力/BCVA/等效球镜任一关键词，并用主觉验光样本 groundtruth 轻量核对。
+    action: "expect_report_matches"  # 断言方式：检查最近助手回复至少包含主觉验光/最佳矫正视力/BCVA/等效球镜任一关键词，并用主觉验光样本 groundtruth 轻量核对。
     any_keywords:
       - "主觉验光"
       - "最佳矫正视力"

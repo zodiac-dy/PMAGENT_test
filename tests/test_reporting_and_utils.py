@@ -68,12 +68,14 @@ def test_output_directory_never_overwrites_same_second(tmp_path):
 def test_summary_and_case_detail_report_are_written(tmp_path):
     output = unique_output_dir(tmp_path, datetime(2026, 6, 24, 15, 30, 12))
     result = make_result()
+    config = load_config(ROOT / "automation_test_config.yaml")
     summary = write_summary(
         [result],
         output,
         "2026-06-24T10:00:00+08:00",
         1.0,
         result.url,
+        config.pmagent_baseline,
     )
     assert summary["passed"] == 1
     assert "conversation_id" not in summary["results"][0]
@@ -81,6 +83,7 @@ def test_summary_and_case_detail_report_are_written(tmp_path):
     assert "steps" not in summary["results"][0]
     assert summary["results"][0]["detail_url"] == "cases/1.1.999.html"
     assert summary["results"][0]["conversation_ids"] == ["conv_resp_report_test"]
+    assert summary["pmagent_baseline"]["commit"] == "0a802d5e2b3d268cf8097cb63d9e11bcbd94c2c6"
     assert summary["results"][0]["sampled_assets"] == [
         {
             "key": "眼底图",
@@ -91,6 +94,7 @@ def test_summary_and_case_detail_report_are_written(tmp_path):
     ]
     html = (output / "summary.html").read_text(encoding="utf-8")
     assert "PMAGENT 网页自动化测试报告" in html
+    assert "main@0a802d5e2b3d268cf8097cb63d9e11bcbd94c2c6" in html
     assert "查看详情" in html
     assert "报告详情步骤" not in html
     assert '{"status":"ok"}' not in html
@@ -98,7 +102,7 @@ def test_summary_and_case_detail_report_are_written(tmp_path):
     assert "眼底图：" in html
     assert "mmac_task_1_val_0001.png" in html
     assert "conv_resp_report_test" in html
-    assert "/?tab=history&amp;q=conv_resp_report_test" in html
+    assert "/?tab=history&amp;q=conv_resp_report_test&amp;auto_search=1" in html
     assert 'target="_blank"' in html
     assert "<td><code>1.1.999</code></td>" in html
     assert sorted(path.name for path in output.iterdir()) == ["cases", "summary.html"]
@@ -110,6 +114,7 @@ def test_summary_and_case_detail_report_are_written(tmp_path):
     assert "/health" in detail
     assert "{&quot;status&quot;:&quot;ok&quot;}" in detail
     assert "groundtruth" in detail
+    assert "/?tab=history&amp;q=conv_resp_report_test&amp;auto_search=1" in detail
 
 
 def test_report_shows_all_conversation_ids_for_one_case(tmp_path):
@@ -133,8 +138,8 @@ def test_report_shows_all_conversation_ids_for_one_case(tmp_path):
     html = (output / "summary.html").read_text(encoding="utf-8")
     assert "conv_resp_first" in html
     assert "conv_resp_second" in html
-    assert "/?tab=history&amp;q=conv_resp_first" in html
-    assert "/?tab=history&amp;q=conv_resp_second" in html
+    assert "/?tab=history&amp;q=conv_resp_first&amp;auto_search=1" in html
+    assert "/?tab=history&amp;q=conv_resp_second&amp;auto_search=1" in html
 
 
 def test_report_marks_no_conversation_id_without_link(tmp_path):
@@ -169,7 +174,7 @@ def test_ai_clinic_report_links_to_clinic_history(tmp_path):
         result.url,
     )
     html = (output / "summary.html").read_text(encoding="utf-8")
-    assert "/?tab=clinic_history&amp;q=conv_sess_clinic_123" in html
+    assert "/?tab=clinic_history&amp;q=conv_sess_clinic_123&amp;auto_search=1" in html
 
 
 def test_performance_detail_renders_metric_tables(tmp_path):
@@ -270,32 +275,52 @@ def test_performance_detail_renders_metric_tables(tmp_path):
     assert "普通问答" in detail_html
 
 
-def test_report_rows_are_sorted_by_case_id(tmp_path):
+def test_report_rows_are_sorted_by_module_then_submodule_then_case_id(tmp_path):
     output = unique_output_dir(tmp_path, datetime(2026, 6, 24, 15, 30, 12))
-    ai_clinic = make_result().model_copy(
+    b1_case = make_result().model_copy(
         update={
-            "case_id": "2.1.001",
-            "module": "ai_clinic",
-            "conversation_ids": ["conv_sess_clinic_order"],
+            "case_id": "AAA-001",
+            "case_directory": "B_统一入口/B1_路由",
         }
     )
-    unified = make_result().model_copy(
+    a2_case = make_result().model_copy(
         update={
-            "case_id": "1.1.010",
-            "conversation_ids": ["conv_resp_order"],
+            "case_id": "AAA-001",
+            "case_directory": "A_公共合同/A2_认证",
+        }
+    )
+    a1_case_10 = make_result().model_copy(
+        update={
+            "case_id": "ZZZ-010",
+            "case_directory": "A_公共合同/A1_入口",
+        }
+    )
+    a1_case_2 = make_result().model_copy(
+        update={
+            "case_id": "ZZZ-002",
+            "case_directory": "A_公共合同/A1_入口",
         }
     )
     summary = write_summary(
-        [ai_clinic, unified],
+        [b1_case, a2_case, a1_case_10, a1_case_2],
         output,
         "2026-06-24T10:00:00+08:00",
         1.0,
-        unified.url,
+        b1_case.url,
     )
-    assert [item["case_id"] for item in summary["results"]] == ["1.1.010", "2.1.001"]
+    assert [
+        (item["case_directory"], item["case_id"])
+        for item in summary["results"]
+    ] == [
+        ("A_公共合同/A1_入口", "ZZZ-002"),
+        ("A_公共合同/A1_入口", "ZZZ-010"),
+        ("A_公共合同/A2_认证", "AAA-001"),
+        ("B_统一入口/B1_路由", "AAA-001"),
+    ]
 
     html = (output / "summary.html").read_text(encoding="utf-8")
-    assert html.index("<code>1.1.010</code>") < html.index("<code>2.1.001</code>")
+    assert html.index("A_公共合同/A1_入口") < html.index("A_公共合同/A2_认证")
+    assert html.index("A_公共合同/A2_认证") < html.index("B_统一入口/B1_路由")
 
 
 def test_conversation_id_extractors_are_stable():

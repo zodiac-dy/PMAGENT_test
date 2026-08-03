@@ -17,7 +17,7 @@ steps:
     timeout_seconds: 120
   -
     name: "检查眼底报告"
-    action: "expect_visible"  # 断言方式：检查回复至少包含眼底/视盘/黄斑/报告任一关键词。
+    action: "expect_report_matches"  # 断言方式：检查最近助手回复至少包含眼底/视盘/黄斑/报告任一关键词。
     any_keywords:
       - "眼底"
       - "视盘"

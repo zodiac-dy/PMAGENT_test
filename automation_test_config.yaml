@@ -11,6 +11,19 @@ environment:
       base_url: http://47.102.112.10:6006/
       api_base_url: http://47.102.112.10:6006/
 
+# 本套自动测试对应的 PMAGENT main 精确版本；更新目标代码时必须同步更新这里。
+pmagent_baseline:
+  branch: main
+  commit: 0a802d5e2b3d268cf8097cb63d9e11bcbd94c2c6
+  committed_at: "2026-07-31 14:14:26 +0800"
+  subject: "完善档案功能"
+
+# 目标为 password 认证模式时使用的现有测试账号；development 模式可同时留空。
+# 密码不会写入测试报告或控制台。请勿配置个人或生产管理员账号。
+account:
+  username: ""
+  password: ""
+
 cases_root: cases
 
 # cases/ 下每个包含 YAML 用例的目录总开关；目录为 true 后，才会继续判断单个 case 的 enabled。
@@ -52,10 +65,16 @@ execution:
   workers: 4
 
 # 当前 local PMAGENT 已启用 PostgreSQL；数据库测试开启后，API 请求会使用该开发身份，
-# 并自动发现一个患者档案补齐数据库模式所需的患者范围。切换 remote 前请关闭此开关。
+# 并固定使用自动测试专用患者补齐患者范围。切换 remote 前请关闭此开关。
 database_testing:
   enabled: true
   development_profile: family-a-parent-1
+  patient:
+    display_name: "PMAGENT 自动测试专用患者"
+    birth_date: "2014-01-01"
+    sex: "unknown"
+    relation_label: "自动测试"
+    create_if_missing: true
 
 data:
   testsets:

@@ -4,6 +4,7 @@ import sys
 import time
 from pathlib import Path
 
+from .authentication import AuthenticationError
 from .config import ConfigError, load_config
 from .discovery import (
     CaseDiscoveryError,
@@ -45,19 +46,32 @@ def main(project_root: Path | None = None) -> int:
         return 2
 
     output_root = (root / config.reporting.output_root).resolve()
+    runner = TestRunner(root, config, output_root)
+    try:
+        runner.prepare_authentication()
+    except AuthenticationError as exc:
+        print(f"启动失败：{exc}", file=sys.stderr)
+        return 2
+
     output_dir = unique_output_dir(output_root)
     started_at = local_timestamp()
     started = time.monotonic()
     print(f"PMAGENT 网页黑盒测试：{len(cases)} 个用例")
     print(f"目标：{config.environment.base_url}")
+    print(
+        "PMAGENT 基线："
+        f"{config.pmagent_baseline.branch}@{config.pmagent_baseline.commit}"
+    )
     print(f"报告：{output_dir}")
-    results = TestRunner(root, config, output_dir).run(cases)
+    runner.output_dir = output_dir
+    results = runner.run(cases)
     summary = write_summary(
         results,
         output_dir,
         started_at,
         time.monotonic() - started,
         str(config.environment.base_url),
+        config.pmagent_baseline,
     )
     print(
         f"完成：通过 {summary['passed']}，失败 {summary['failed']}，"

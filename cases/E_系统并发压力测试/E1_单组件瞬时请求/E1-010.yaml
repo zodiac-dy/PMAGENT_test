@@ -1,14 +1,15 @@
 # 测什么：测量 AI 诊室报告生成组件的单次响应时间，并在 10 个独立诊室会话同时请求报告时观察报告链路的瞬时响应。
-# 怎么断言：每个用户创建 session、生成问诊上下文、读取 active-child 后调用 clinic report；必须返回 rendered_report/report 和家长版或摘要信号，成功率为 100%。
+# 怎么断言：每个用户创建 session 并提交无红旗选项；动态推进器回答诊断图直至专业报告完成，再轮询家长版报告 ready，最后读取 clinic report，成功率为 100%。
 case_id: "E1-010"
 title: "AI 诊室报告生成单次与瞬时并发"
 module: "performance"
 enabled: true
+requires_database: true
 description: "测量 AI 诊室报告生成及家长版报告链路的单次响应时间，并验证 10 个会话同时生成报告时的基础承载能力。"
 steps:
   -
     name: "诊室报告单次基线：1 用户 1 并发"
-    # 动作说明：单个用户创建诊室会话、发送主诉、读取 active-child 后请求报告生成。
+    # 动作说明：单个用户创建诊室会话，沿真实 durable planner 和诊断图推进到专业版、家长版报告完成。
     action: "api_load_test"
     warmup_requests: 0
     total_requests: 1
@@ -33,17 +34,48 @@ steps:
         json_body:
           session_id: "{{session_id}}"
           message:
-            text: "8岁男孩，双眼看黑板不清楚一周。"
+            text: "当前患者双眼看黑板不清楚一周，没有眼痛。"
             images: []
-        all_keywords: ["done"]
+        all_keywords: ["done", "red_flag_screening"]
       -
-        name: "读取 active-child"
+        name: "保存诊室会话 ID"
         method: "POST"
         path: "/api/v1/sessions/{{session_id}}/active-child"
         expected_status: 200
         json_body:
           tab_key: "clinic"
-        all_keywords: ["conversation_id"]
+        save_fields:
+          conversation_id: "conversation_id"
+      -
+        name: "提交无红旗并启动诊断图规划"
+        method: "POST"
+        path: "/api/v1/chat/clinic/structured-submit"
+        expected_status: 200
+        json_body:
+          session_id: "{{session_id}}"
+          question_id: "red_flag_screening"
+          multi_choice_answers: ["none"]
+        all_keywords: ["done"]
+        any_keywords: ["processing", "queued", "pending_input"]
+      -
+        name: "推进到专业版报告完成"
+        action: "api_clinic_advance"
+        path: "/api/v1/chat/clinic/runtime-state?session_id={{session_id}}"
+        target_input_kind: "finished"
+        expected_status: 200
+        all_keywords: ['"consultation_step": "finished"', '"has_report": true', '"professional_report_status": "ready"']
+        timeout_seconds: 480
+        poll_interval_seconds: 2
+      -
+        name: "等待家长版报告完成"
+        action: "api_clinic_advance"
+        path: "/api/v1/chat/clinic/runtime-state?session_id={{session_id}}"
+        target_input_kind: "parent_report_ready"
+        expected_status: 200
+        all_keywords: ['"parent_report_status": "ready"', '"active_task_id": null', '"progress_percent": 100']
+        none_keywords: ['"active_task_status": "failed"', '"active_task_status": "timed_out"', '"active_task_status": "cancelled"']
+        timeout_seconds: 480
+        poll_interval_seconds: 2
       -
         name: "生成 clinic report"
         method: "POST"
@@ -52,6 +84,13 @@ steps:
         json_body: {}
         all_keywords: ["rendered_report", "report"]
         any_keywords: ["parent", "家长", "summary", "建议"]
+    request_cleanup_steps:
+      -
+        name: "清理本次诊室会话"
+        method: "DELETE"
+        path: "/api/v1/chat/clinic/conversations/{{conversation_id}}"
+        expected_statuses: [200, 404]
+        any_keywords: ["deleted", "error"]
     min_success_rate: 1.0
     max_p95_seconds: 900.0
   -
@@ -81,17 +120,48 @@ steps:
         json_body:
           session_id: "{{session_id}}"
           message:
-            text: "8岁男孩，双眼看黑板不清楚一周。"
+            text: "当前患者双眼看黑板不清楚一周，没有眼痛。"
             images: []
-        all_keywords: ["done"]
+        all_keywords: ["done", "red_flag_screening"]
       -
-        name: "读取 active-child"
+        name: "保存诊室会话 ID"
         method: "POST"
         path: "/api/v1/sessions/{{session_id}}/active-child"
         expected_status: 200
         json_body:
           tab_key: "clinic"
-        all_keywords: ["conversation_id"]
+        save_fields:
+          conversation_id: "conversation_id"
+      -
+        name: "提交无红旗并启动诊断图规划"
+        method: "POST"
+        path: "/api/v1/chat/clinic/structured-submit"
+        expected_status: 200
+        json_body:
+          session_id: "{{session_id}}"
+          question_id: "red_flag_screening"
+          multi_choice_answers: ["none"]
+        all_keywords: ["done"]
+        any_keywords: ["processing", "queued", "pending_input"]
+      -
+        name: "推进到专业版报告完成"
+        action: "api_clinic_advance"
+        path: "/api/v1/chat/clinic/runtime-state?session_id={{session_id}}"
+        target_input_kind: "finished"
+        expected_status: 200
+        all_keywords: ['"consultation_step": "finished"', '"has_report": true', '"professional_report_status": "ready"']
+        timeout_seconds: 600
+        poll_interval_seconds: 2
+      -
+        name: "等待家长版报告完成"
+        action: "api_clinic_advance"
+        path: "/api/v1/chat/clinic/runtime-state?session_id={{session_id}}"
+        target_input_kind: "parent_report_ready"
+        expected_status: 200
+        all_keywords: ['"parent_report_status": "ready"', '"active_task_id": null', '"progress_percent": 100']
+        none_keywords: ['"active_task_status": "failed"', '"active_task_status": "timed_out"', '"active_task_status": "cancelled"']
+        timeout_seconds: 600
+        poll_interval_seconds: 2
       -
         name: "生成 clinic report"
         method: "POST"
@@ -100,6 +170,13 @@ steps:
         json_body: {}
         all_keywords: ["rendered_report", "report"]
         any_keywords: ["parent", "家长", "summary", "建议"]
+    request_cleanup_steps:
+      -
+        name: "清理本次诊室会话"
+        method: "DELETE"
+        path: "/api/v1/chat/clinic/conversations/{{conversation_id}}"
+        expected_statuses: [200, 404]
+        any_keywords: ["deleted", "error"]
     min_success_rate: 1.0
     max_p95_seconds: 1500.0
 metadata:

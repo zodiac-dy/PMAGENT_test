@@ -1,19 +1,51 @@
-# 测什么：AI 诊室眼底材料卡能被真实问诊路径触发，并覆盖双眼真实眼底图上传、空材料和非眼科图片错误材料。
-# 怎么断言：先触发 fundus_upload pending_input，再用真实双眼眼底图生成 rendered_report；负例断言接口稳定返回 done/error envelope 或含局限提示，不伪造正常材料结论。
+# 测什么：AI 诊室眼底材料卡、完整报告与历史闭环，并覆盖空材料和两张眼别未标注图片。
+# 怎么断言：先上传患者资产；通用诊室推进器等待 durable planner 并回答中间题卡直至 fundus_upload，再用 unknown_eye_asset_ids 提交不推断眼别的资产，最后完成报告与历史清理。
 # 非规范输入：NCM-002
 case_id: "CM-002"
-title: "眼底材料卡真实上传与异常输入"
+title: "眼底材料、报告与历史完整流程"
 module: "api_contract"
 enabled: true
-description: "验证 AI 诊室眼底材料卡的真实触发、双眼眼底图上传生成材料报告，以及空材料、非眼科图片等错误输入下的稳定行为。"
+requires_database: true
+description: "验证 AI 诊室眼底患者资产上传、眼别未标注材料解读、完整报告、历史检索与清理，以及空材料下的稳定行为。"
 required_assets:
   - "双眼眼底图"
-  - "非眼科图片"
 steps:
   -
-    name: "创建 clinic session - 双眼眼底材料"
+    name: "上传第一张眼底图为患者资产"
     action: "api_request"
-    # 动作说明：创建新的 AI 诊室会话，用于双眼眼底图材料正向上传。
+    method: "POST"
+    path: "/api/v1/assets"
+    form_fields:
+      kind: "fundus"
+    multipart_file:
+      field: "file"
+      asset: "双眼眼底图"
+      asset_index: 0
+      filename: "automation-fundus-1.png"
+      media_type: "image/png"
+    expected_status: 201
+    save_fields:
+      fundus_asset_1_id: "id"
+  -
+    name: "上传第二张眼底图为患者资产"
+    action: "api_request"
+    method: "POST"
+    path: "/api/v1/assets"
+    form_fields:
+      kind: "fundus"
+    multipart_file:
+      field: "file"
+      asset: "双眼眼底图"
+      asset_index: 1
+      filename: "automation-fundus-2.png"
+      media_type: "image/png"
+    expected_status: 201
+    save_fields:
+      fundus_asset_2_id: "id"
+  -
+    name: "创建 clinic session - 两张眼底材料"
+    action: "api_request"
+    # 动作说明：创建新的 AI 诊室会话，用于两张眼别未标注眼底图的正向上传。
     method: "POST"
     path: "/api/v1/sessions"
     # 断言说明：保存 session_id，后续步骤串联同一会话。
@@ -25,9 +57,9 @@ steps:
     save_fields:
       fundus_session_id: "session_id"
   -
-    name: "触发红旗筛查 - 双眼眼底材料"
+    name: "触发红旗筛查 - 两张眼底材料"
     action: "api_request"
-    # 动作说明：发送明确“已准备好右眼和左眼眼底照相图片”的主诉，让诊室后续直接收集眼底材料。
+    # 动作说明：声明已准备两张未标注眼别的眼底照相图片，让诊室后续直接收集眼底材料。
     method: "POST"
     path: "/api/v1/chat/clinic/stream"
     # 断言说明：确认先进入红旗筛查题卡，保持 AI 诊室真实状态机路径。
@@ -35,7 +67,7 @@ steps:
     json_body:
       session_id: "{{fundus_session_id}}"
       message:
-        text: "10岁女孩，右眼视物变形伴飞蚊一周，没有眼痛；我已经准备好右眼和左眼眼底照相图片。请AI诊室下一步直接收集眼底材料，不要先生成报告。"
+        text: "当前患者双眼看黑板模糊一个月，没有眼痛；我已经准备好两张未标注眼别的眼底照相图片。请AI诊室收集眼底材料。"
         images: []
     all_keywords:
       - "done"
@@ -43,12 +75,22 @@ steps:
       - "multi_choice"
     timeout_seconds: 180
   -
-    name: "进入眼底材料卡 - 双眼眼底材料"
+    name: "保存两张眼底材料会话 ID"
+    action: "api_request"
+    method: "POST"
+    path: "/api/v1/sessions/{{fundus_session_id}}/active-child"
+    expected_status: 200
+    json_body:
+      tab_key: "clinic"
+    save_fields:
+      conversation_id: "conversation_id"
+  -
+    name: "进入眼底材料卡 - 两张眼底材料"
     action: "api_request"
     # 动作说明：提交红旗阴性选项 none；强材料意图应触发 fundus_upload 眼底材料卡。
     method: "POST"
     path: "/api/v1/chat/clinic/structured-submit"
-    # 断言说明：保存后端实际下发的 fundus_upload question_id，后续材料提交不硬编码 ID。
+    # 断言说明：red_flag 提交后允许先进入 durable processing/queued，实际题卡由后续推进器读取。
     expected_status: 200
     json_body:
       session_id: "{{fundus_session_id}}"
@@ -57,51 +99,125 @@ steps:
         - "none"
     all_keywords:
       - "done"
+    any_keywords:
+      - "processing"
+      - "queued"
       - "pending_input"
-      - "fundus_upload"
-      - "眼底"
-    save_fields:
-      fundus_question_id: "pending_input.question_id"
     timeout_seconds: 240
   -
-    name: "上传双眼真实眼底图并生成材料报告"
+    name: "推进到眼底材料卡 - 双眼眼底材料"
+    action: "api_clinic_advance"
+    path: "/api/v1/chat/clinic/runtime-state?session_id={{fundus_session_id}}"
+    target_input_kind: "fundus_upload"
+    expected_status: 200
+    all_keywords:
+      - "pending_input"
+      - "fundus_upload"
+      - "succeeded"
+    none_keywords:
+      - "failed"
+      - "timed_out"
+      - "cancelled"
+    save_fields:
+      fundus_question_id: "pending_input.question_id"
+    timeout_seconds: 300
+    poll_interval_seconds: 2
+  -
+    name: "上传两张眼别未标注眼底图并生成材料报告"
     action: "api_request"
-    # 动作说明：一次上传双眼眼底图资源，后端根据图片检验结果判断眼别并触发材料解读和诊室报告生成。
+    # 动作说明：一次上传两张眼底图资源；测试数据没有可靠眼别标签，因此按合同放入未标注眼别槽位。
     method: "POST"
     path: "/api/v1/chat/clinic/structured-submit"
-    # 断言说明：断言返回 rendered_report/has_report，并包含右眼、左眼、眼底等稳定材料报告信号；不绑定模型生成的小标题措辞。
+    # 断言说明：材料提交必须返回 done 且不能出现 SSE error；诊断图可直接完成，也可继续下发题卡。
     expected_status: 200
     json_body:
       session_id: "{{fundus_session_id}}"
       question_id: "{{fundus_question_id}}"
       fundus_upload_submission:
-        images:
-          - "{{base64:双眼眼底图:0}}"
-          - "{{base64:双眼眼底图:1}}"
-        note: "自动化真实材料：双眼眼底图。"
+        unknown_eye_asset_ids:
+          - "{{fundus_asset_1_id}}"
+          - "{{fundus_asset_2_id}}"
+        note: "自动化真实材料：两张眼别未标注的眼底图。"
     all_keywords:
       - "done"
+    any_keywords:
       - "rendered_report"
       - "has_report"
-      - "眼底"
-      - "右眼"
-      - "左眼"
+      - "pending_input"
+      - "finished"
+    none_keywords:
+      - "event: error"
     timeout_seconds: 420
   -
-    name: "读取 active-child 保存眼底材料会话"
-    action: "api_request"
-    # 动作说明：读取本轮 AI 诊室 active child，保存真实 conversation_id 供报告总览和历史深链使用。
-    method: "POST"
-    path: "/api/v1/sessions/{{fundus_session_id}}/active-child"
-    # 断言说明：断言返回 conversation_id，并保存为当前 case 的会话 ID。
+    name: "完成两张眼底材料问诊"
+    action: "api_clinic_advance"
+    path: "/api/v1/chat/clinic/runtime-state?session_id={{fundus_session_id}}"
+    target_input_kind: "finished"
     expected_status: 200
-    json_body:
-      tab_key: "clinic"
     all_keywords:
-      - "conversation_id"
-      - "clinic"
-    save_fields:
-      conversation_id: "conversation_id"
+      - '"consultation_step": "finished"'
+      - '"has_report": true'
+    none_keywords:
+      - '"active_task_status": "failed"'
+      - '"active_task_status": "timed_out"'
+      - '"active_task_status": "cancelled"'
+    timeout_seconds: 420
+    poll_interval_seconds: 2
+  -
+    name: "基于材料会话生成完整 clinic report"
+    action: "api_request"
+    method: "POST"
+    path: "/api/v1/chat/clinic/report?session_id={{fundus_session_id}}"
+    expected_status: 200
+    json_body: {}
+    all_keywords:
+      - "rendered_report"
+      - "report"
+    any_keywords:
+      - "parent"
+      - "家长"
+      - "summary"
+    timeout_seconds: 180
+  -
+    name: "按 conversation_id 搜索 clinic 历史"
+    action: "api_request"
+    method: "GET"
+    path: "/api/v1/chat/clinic/conversations?limit=5&offset=0&q={{conversation_id}}"
+    expected_status: 200
+    all_keywords:
+      - "conversations"
+      - "{{conversation_id}}"
+  -
+    name: "读取 clinic 材料报告详情"
+    action: "api_request"
+    method: "GET"
+    path: "/api/v1/chat/clinic/conversations/{{conversation_id}}"
+    expected_status: 200
+    all_keywords:
+      - "history"
+      - "{{conversation_id}}"
+      - "眼底"
+      - "眼别未标注"
+    any_keywords:
+      - "rendered_report"
+      - "has_report"
+      - "report_markdown"
+  -
+    name: "删除本轮 clinic conversation"
+    action: "api_request"
+    method: "DELETE"
+    path: "/api/v1/chat/clinic/conversations/{{conversation_id}}"
+    expected_status: 200
+    all_keywords:
+      - "deleted"
+  -
+    name: "确认已删除历史不可读取"
+    action: "api_request"
+    method: "GET"
+    path: "/api/v1/chat/clinic/conversations/{{conversation_id}}"
+    expected_status: 404
+    all_keywords:
+      - "error"
   -
     name: "创建 clinic session - 不上传眼底材料"
     action: "api_request"
@@ -125,19 +241,29 @@ steps:
     json_body:
       session_id: "{{fundus_empty_session_id}}"
       message:
-        text: "10岁女孩，右眼视物变形伴飞蚊一周，没有眼痛；我已经准备好右眼和左眼眼底照相图片。请AI诊室下一步直接收集眼底材料，不要先生成报告。"
+        text: "当前患者双眼看黑板模糊一个月，没有眼痛；我没有眼底图片，请AI诊室继续问诊。"
         images: []
     all_keywords:
       - "done"
       - "red_flag_screening"
     timeout_seconds: 180
   -
+    name: "保存空眼底材料会话 ID"
+    action: "api_request"
+    method: "POST"
+    path: "/api/v1/sessions/{{fundus_empty_session_id}}/active-child"
+    expected_status: 200
+    json_body:
+      tab_key: "clinic"
+    save_fields:
+      fundus_empty_conversation_id: "conversation_id"
+  -
     name: "进入眼底材料卡 - 不上传眼底材料"
     action: "api_request"
-    # 动作说明：红旗阴性后保存空材料负例的 fundus_upload question_id。
+    # 动作说明：红旗阴性后允许 durable planner 异步生成诊断图。
     method: "POST"
     path: "/api/v1/chat/clinic/structured-submit"
-    # 断言说明：必须实际看到 fundus_upload pending_input。
+    # 断言说明：当前请求只验证状态推进已受理，材料卡由后续推进器读取。
     expected_status: 200
     json_body:
       session_id: "{{fundus_empty_session_id}}"
@@ -146,17 +272,36 @@ steps:
         - "none"
     all_keywords:
       - "done"
+    any_keywords:
+      - "processing"
+      - "queued"
+      - "pending_input"
+    timeout_seconds: 240
+  -
+    name: "推进到眼底材料卡 - 不上传眼底材料"
+    action: "api_clinic_advance"
+    path: "/api/v1/chat/clinic/runtime-state?session_id={{fundus_empty_session_id}}"
+    target_input_kind: "fundus_upload"
+    expected_status: 200
+    all_keywords:
+      - "pending_input"
       - "fundus_upload"
+      - "succeeded"
+    none_keywords:
+      - "failed"
+      - "timed_out"
+      - "cancelled"
     save_fields:
       fundus_empty_question_id: "pending_input.question_id"
-    timeout_seconds: 240
+    timeout_seconds: 300
+    poll_interval_seconds: 2
   -
     name: "提交空眼底材料"
     action: "api_request"
     # 动作说明：fundus_upload_submission 不带图片，模拟用户未上传材料。
     method: "POST"
     path: "/api/v1/chat/clinic/structured-submit"
-    # 断言说明：系统可以继续问诊或生成标明未提供材料的报告，但不能声称已经完成正常眼底图解读。
+    # 断言说明：系统可以继续问诊或生成标明未提供材料的报告，但不能声称已经完成左右眼图像解读。
     expected_status: 200
     json_body:
       session_id: "{{fundus_empty_session_id}}"
@@ -165,91 +310,57 @@ steps:
         note: "没有眼底图，先继续问诊。"
     all_keywords:
       - "done"
-      - "has_report"
     any_keywords:
       - "未提供"
-      - "继续"
       - "pending_input"
       - "rendered_report"
+      - "has_report"
     none_keywords:
       - "【右眼报告】"
       - "【左眼报告】"
+      - "event: error"
     timeout_seconds: 300
+cleanup_steps:
   -
-    name: "创建 clinic session - 错误眼底材料"
+    name: "清理两张眼底材料会话"
     action: "api_request"
-    # 动作说明：创建独立会话，隔离非眼科图片冒充眼底图的负例。
-    method: "POST"
-    path: "/api/v1/sessions"
-    # 断言说明：保存错误材料负例自己的 session_id。
+    method: "DELETE"
+    path: "/api/v1/chat/clinic/conversations/{{conversation_id}}"
+    expected_statuses: [200, 404]
+    any_keywords: ["deleted", "error"]
+  -
+    name: "清理空眼底材料会话"
+    action: "api_request"
+    method: "DELETE"
+    path: "/api/v1/chat/clinic/conversations/{{fundus_empty_conversation_id}}"
+    expected_statuses: [200, 404]
+    any_keywords: ["deleted", "error"]
+  -
+    name: "归档自动化第一张眼底资产"
+    action: "api_request"
+    method: "PATCH"
+    path: "/api/v1/assets/{{fundus_asset_1_id}}"
     expected_status: 200
     json_body:
-      tab_key: "clinic"
-    save_fields:
-      fundus_wrong_session_id: "session_id"
+      archived: true
+    all_keywords: ["archived"]
   -
-    name: "触发红旗筛查 - 错误眼底材料"
+    name: "归档自动化第二张眼底资产"
     action: "api_request"
-    # 动作说明：复用强材料意图主诉，让错误材料负例也先真实进入眼底材料卡。
-    method: "POST"
-    path: "/api/v1/chat/clinic/stream"
-    # 断言说明：确认前置红旗题卡出现。
+    method: "PATCH"
+    path: "/api/v1/assets/{{fundus_asset_2_id}}"
     expected_status: 200
     json_body:
-      session_id: "{{fundus_wrong_session_id}}"
-      message:
-        text: "10岁女孩，右眼视物变形伴飞蚊一周，没有眼痛；我已经准备好右眼和左眼眼底照相图片。请AI诊室下一步直接收集眼底材料，不要先生成报告。"
-        images: []
-    all_keywords:
-      - "done"
-      - "red_flag_screening"
-    timeout_seconds: 180
-  -
-    name: "进入眼底材料卡 - 错误眼底材料"
-    action: "api_request"
-    # 动作说明：红旗阴性后保存错误材料负例的 fundus_upload question_id。
-    method: "POST"
-    path: "/api/v1/chat/clinic/structured-submit"
-    # 断言说明：必须实际看到 fundus_upload pending_input。
-    expected_status: 200
-    json_body:
-      session_id: "{{fundus_wrong_session_id}}"
-      question_id: "red_flag_screening"
-      multi_choice_answers:
-        - "none"
-    all_keywords:
-      - "done"
-      - "fundus_upload"
-    save_fields:
-      fundus_wrong_question_id: "pending_input.question_id"
-    timeout_seconds: 240
-  -
-    name: "提交非眼科图片冒充眼底图"
-    action: "api_request"
-    # 动作说明：上传两张非眼科图片，模拟错误材料。
-    method: "POST"
-    path: "/api/v1/chat/clinic/structured-submit"
-    # 断言说明：共享图片检验应在诊室材料处理前拒绝非眼科图片，并保留当前题卡。
-    expected_status: 400
-    json_body:
-      session_id: "{{fundus_wrong_session_id}}"
-      question_id: "{{fundus_wrong_question_id}}"
-      fundus_upload_submission:
-        images:
-          - "{{base64:非眼科图片}}"
-          - "{{base64:非眼科图片}}"
-        note: "自动化负例：非眼科图片冒充双眼眼底图。"
-    all_keywords:
-      - "image_inspection_failed"
-    timeout_seconds: 420
+      archived: true
+    all_keywords: ["archived"]
 metadata:
   source_doc: "../测试方案.md"
-  source_case: "CM-002"
+  source_case: "CM-002（合并 CM-003、CM-005）"
   coverage: "automated"
   prefix: "CM"
   section: "C2. AI 诊室材料、报告与历史"
   nonstandard_inputs:
     -
       input_id: "NCM-002"
-      input: "眼底材料缺左右眼、非眼科图片冒充眼底图、一次上传双眼多份材料。"
-      assertion: "正向双眼图生成 rendered_report；空材料和错误材料返回稳定 done/error envelope 或局限提示；history 不记录伪造正常眼底结论。"
+      input: "眼底材料缺图片、两张样本均没有可靠左右眼标签。"
+      assertion: "空材料不生成图像结论；两张图片必须放入 unknown_eye_asset_ids，history 明确记录眼别未标注，不能按抽样顺序推断左右眼。"

@@ -18,7 +18,13 @@ from framework.discovery import (
     select_cases,
     validate_case_directories,
 )
-from framework.models import CaseSpec, EnvironmentConfig, SelectionConfig, StepSpec
+from framework.models import (
+    AccountConfig,
+    CaseSpec,
+    EnvironmentConfig,
+    SelectionConfig,
+    StepSpec,
+)
 from framework.runner import TestRunner
 
 
@@ -39,6 +45,16 @@ def test_real_config_is_valid():
     for key in ("散瞳电脑验光", "非散瞳电脑验光"):
         assert (ROOT / refraction_samples[key].path).is_dir()
     assert (ROOT / config.data.testsets.images.samples["非眼科图片"].path).is_dir()
+    assert config.pmagent_baseline.branch == "main"
+    assert config.pmagent_baseline.commit == "0a802d5e2b3d268cf8097cb63d9e11bcbd94c2c6"
+
+
+def test_account_credentials_must_be_both_present_or_both_empty():
+    assert AccountConfig().configured is False
+    assert AccountConfig(username=" test-user ", password="test-password").username == "test-user"
+
+    with pytest.raises(ValueError, match="必须同时填写"):
+        AccountConfig(username="test-user")
 
 
 def test_environment_target_selects_configured_profile():
@@ -66,7 +82,7 @@ def test_environment_target_selects_configured_profile():
 
 def test_discovers_static_yaml_cases_with_unique_ids():
     cases = discover_cases(ROOT / "cases")
-    assert len(cases) == 65
+    assert len(cases) == 61
     assert len({case.case_id for case in cases}) == len(cases)
     assert {case.module for case in cases} == {
         "api_contract",
@@ -116,13 +132,15 @@ def test_case_id_prefix_matches_input_directory():
     assert mismatches == []
 
 
-def test_e1_uses_only_single_request_and_instant_burst_profiles():
+def test_e1_load_steps_use_only_single_request_and_instant_burst_profiles():
     e1_root = ROOT / "cases" / "E_系统并发压力测试" / "E1_单组件瞬时请求"
     profiles = []
     for path in sorted(e1_root.glob("*.yaml")):
         raw = yaml.safe_load(path.read_text(encoding="utf-8"))
         for step in raw["steps"]:
-            assert step["action"] == "api_load_test"
+            if step["action"] != "api_load_test":
+                assert step["action"] == "api_request"
+                continue
             profiles.append(
                 (
                     raw["case_id"],
@@ -140,7 +158,7 @@ def test_e1_uses_only_single_request_and_instant_burst_profiles():
     assert all(warmup == 0 for _, _, _, warmup in profiles)
 
 
-def test_e013_uses_explicit_fundus_eye_fields():
+def test_e1_012_does_not_infer_laterality_from_sample_order():
     cases = discover_cases(ROOT / "cases")
     case = next(case for case in cases if case.case_id == "E1-012")
 
@@ -152,12 +170,45 @@ def test_e013_uses_explicit_fundus_eye_fields():
         and "fundus_upload_submission" in request_step["json_body"]
     ]
     assert len(submissions) == 2
+    assert all(set(submission) == {"unknown_eye_asset_ids", "note"} for submission in submissions)
+    assert all(len(submission["unknown_eye_asset_ids"]) == 2 for submission in submissions)
     assert all(
-        set(submission)
-        == {"right_eye_image", "left_eye_image", "unknown_eye_images", "note"}
+        len(set(submission["unknown_eye_asset_ids"])) == 2
         for submission in submissions
     )
-    assert all(not submission["unknown_eye_images"] for submission in submissions)
+
+
+def test_successful_clinic_material_submissions_use_patient_asset_ids():
+    failures = []
+    for path in sorted((ROOT / "cases").rglob("*.yaml")):
+        raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+        requests = list(raw["steps"])
+        requests.extend(
+            request
+            for step in raw["steps"]
+            for request in step.get("request_steps", [])
+        )
+        uses_patient_assets = False
+        for request in requests:
+            expected_status = request.get("expected_status", 200)
+            if expected_status >= 400:
+                continue
+            body = request.get("json_body") or {}
+            fundus = body.get("fundus_upload_submission")
+            if fundus is not None:
+                uses_patient_assets = True
+                legacy = {"right_eye_image", "left_eye_image", "unknown_eye_images"} & set(fundus)
+                if legacy:
+                    failures.append(f"{path.relative_to(ROOT)}: {sorted(legacy)}")
+            refraction = body.get("refraction_auto_upload_submission")
+            if refraction is not None:
+                uses_patient_assets = True
+                if "images" in refraction:
+                    failures.append(f"{path.relative_to(ROOT)}: images")
+        if uses_patient_assets and not raw.get("requires_database"):
+            failures.append(f"{path.relative_to(ROOT)}: requires_database")
+
+    assert failures == []
 
 
 def test_yaml_cases_have_human_readable_comments():
@@ -167,6 +218,17 @@ def test_yaml_cases_have_human_readable_comments():
         if len(lines) < 2 or not lines[0].startswith("# 测什么：") or not lines[1].startswith("# 怎么断言："):
             missing_comments.append(str(path.relative_to(ROOT)))
     assert missing_comments == []
+
+
+def test_case_generator_uses_current_yaml_without_legacy_case_ids():
+    from tools.generate_cases import load_cases
+
+    generated = load_cases()
+    generated_ids = {str(spec["case_id"]) for _, spec in generated}
+
+    assert len(generated) == 61
+    assert {"CL-002", "CL-005", "CM-003", "CM-005"}.isdisjoint(generated_ids)
+    assert {"CL-001", "CL-003", "CL-004", "CM-001", "CM-002", "CM-004"} <= generated_ids
 
 
 def test_cases_do_not_reference_removed_non_clinic_api_paths():
@@ -186,8 +248,12 @@ def test_static_cases_match_manual_plan_numbering():
     cases = discover_cases(ROOT / "cases")
     expected_ids = [
         *(f"API-{index:03d}" for index in range(1, 8)),
-        *(f"CL-{index:03d}" for index in range(1, 6)),
-        *(f"CM-{index:03d}" for index in range(1, 6)),
+        "CL-001",
+        "CL-003",
+        "CL-004",
+        "CM-001",
+        "CM-002",
+        "CM-004",
         *(f"E1-{index:03d}" for index in range(1, 13)),
         "E2-001",
         *(f"FE-{index:03d}" for index in range(1, 8)),
@@ -258,6 +324,19 @@ def test_multipart_file_asset_is_discovered_from_case_spec():
 
     assert assets.missing == []
     assert assets.images["非眼科图片"][0].is_file()
+
+
+def test_patient_archive_case_uses_dedicated_patient_and_finally_restores_it():
+    config = load_config(ROOT / "automation_test_config.yaml")
+    cases = {case.case_id: case for case in discover_cases(ROOT / config.cases_root)}
+    case = cases["API-007"]
+    serialized = case.model_dump_json()
+
+    assert "{{selected_patient_id}}" not in serialized
+    assert "{{database_patient_id}}" in serialized
+    assert "patient_archive_confirmation_mismatch" in serialized
+    assert len(case.cleanup_steps) == 1
+    assert case.cleanup_steps[0].path == "/api/v1/patients/{{archived_patient_id}}/restore"
 
 
 def test_api_image_placeholders_expand_to_base64_and_data_url(tmp_path):
@@ -402,6 +481,64 @@ def test_api_load_test_requires_concurrency_profile():
             path="/api/example",
             total_requests=2,
             concurrency=3,
+        )
+
+
+def test_api_load_request_cleanup_is_limited_to_request_sequences():
+    step = StepSpec(
+        name="序列请求清理",
+        action="api_load_test",
+        request_steps=[{"path": "/api/v1/resources"}],
+        request_cleanup_steps=[
+            {
+                "action": "api_request",
+                "method": "DELETE",
+                "path": "/api/v1/resources/{{resource_id}}",
+            }
+        ],
+    )
+    assert step.request_cleanup_steps[0]["action"] == "api_request"
+
+    variant_step = StepSpec(
+        name="variant 序列请求清理",
+        action="api_load_test",
+        request_variants=[
+            {
+                "name": "clinic",
+                "request_steps": [{"path": "/api/v1/resources"}],
+                "request_cleanup_steps": [
+                    {
+                        "method": "DELETE",
+                        "path": "/api/v1/resources/{{resource_id}}",
+                    }
+                ],
+            }
+        ],
+    )
+    assert variant_step.request_variants[0]["request_cleanup_steps"]
+
+    with pytest.raises(ValueError, match="仅支持 api_request"):
+        StepSpec(
+            name="非 API 清理",
+            action="api_load_test",
+            request_steps=[{"path": "/api/v1/resources"}],
+            request_cleanup_steps=[
+                {"action": "api_poll", "path": "/api/v1/resources/1"}
+            ],
+        )
+
+    with pytest.raises(ValueError, match="只能用于 request_steps 序列"):
+        StepSpec(
+            name="平铺 variant 清理",
+            action="api_load_test",
+            request_variants=[
+                {
+                    "path": "/api/v1/resources",
+                    "request_cleanup_steps": [
+                        {"method": "DELETE", "path": "/api/v1/resources/1"}
+                    ],
+                }
+            ],
         )
 
 

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import date
 from typing import Any, Dict, List, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, HttpUrl, model_validator
@@ -42,6 +43,33 @@ class EnvironmentConfig(StrictModel):
     @property
     def api_base_url(self) -> Optional[HttpUrl]:
         return self.selected.api_base_url
+
+
+class PMAgentBaselineConfig(StrictModel):
+    """Exact PMAGENT revision targeted by this automation suite."""
+
+    branch: str = Field(default="main", min_length=1, max_length=120)
+    commit: str = Field(pattern=r"^[0-9a-f]{40}$")
+    committed_at: str = Field(min_length=1, max_length=80)
+    subject: str = Field(min_length=1, max_length=200)
+
+
+class AccountConfig(StrictModel):
+    """Existing PMAGENT account used when the target enables password auth."""
+
+    username: str = Field(default="", max_length=50)
+    password: str = Field(default="", max_length=128)
+
+    @model_validator(mode="after")
+    def credentials_are_both_present_or_both_empty(self) -> "AccountConfig":
+        self.username = self.username.strip()
+        if bool(self.username) != bool(self.password):
+            raise ValueError("account.username 和 account.password 必须同时填写或同时留空")
+        return self
+
+    @property
+    def configured(self) -> bool:
+        return bool(self.username and self.password)
 
 
 class SelectionConfig(StrictModel):
@@ -90,6 +118,16 @@ class ExecutionConfig(StrictModel):
     workers: int = Field(default=1, ge=1, le=8)
 
 
+class DatabasePatientConfig(StrictModel):
+    """Stable patient scope used to isolate database-writing automation cases."""
+
+    display_name: str = Field(min_length=1, max_length=120)
+    birth_date: Optional[date] = None
+    sex: Optional[str] = Field(default=None, max_length=20)
+    relation_label: Optional[str] = Field(default=None, max_length=40)
+    create_if_missing: bool = False
+
+
 class DatabaseTestingConfig(StrictModel):
     """Explicit opt-in settings for cases that require PMAGENT's dev database."""
 
@@ -97,6 +135,13 @@ class DatabaseTestingConfig(StrictModel):
     development_profile: str = Field(
         default="family-a-parent-1", min_length=1, max_length=120
     )
+    patient: Optional[DatabasePatientConfig] = None
+
+    @model_validator(mode="after")
+    def enabled_database_needs_isolated_patient(self) -> "DatabaseTestingConfig":
+        if self.enabled and self.patient is None:
+            raise ValueError("启用数据库测试时必须配置 patient，禁止写入首个真实患者")
+        return self
 
 
 class SampleSourceConfig(StrictModel):
@@ -132,6 +177,8 @@ class ReportingConfig(StrictModel):
 
 class AppConfig(StrictModel):
     environment: EnvironmentConfig
+    pmagent_baseline: PMAgentBaselineConfig
+    account: AccountConfig = Field(default_factory=AccountConfig)
     cases_root: str = "cases"
     # 键为 cases/ 下包含 YAML 用例的目录相对路径，值为该目录的总开关。
     case_directories: Dict[str, bool] = Field(default_factory=dict)
@@ -154,6 +201,8 @@ StepAction = Literal[
     "reload",
     "switch_module",
     "api_request",
+    "api_poll",
+    "api_clinic_advance",
     "api_load_test",
     "manual_review",
 ]
@@ -162,6 +211,7 @@ StepAction = Literal[
 class MultipartFileSpec(StrictModel):
     field: str = Field(min_length=1)
     asset: str = Field(min_length=1)
+    asset_index: int = Field(default=0, ge=0)
     filename: Optional[str] = None
     media_type: str = Field(default="application/octet-stream", min_length=1)
 
@@ -173,12 +223,17 @@ class StepSpec(StrictModel):
     texts: List[str] = Field(default_factory=list)
     button: Optional[str] = None
     images: List[str] = Field(default_factory=list)
+    allow_visible_error: bool = False
     any_keywords: List[str] = Field(default_factory=list)
     all_keywords: List[str] = Field(default_factory=list)
     none_keywords: List[str] = Field(default_factory=list)
+    terminal_keywords: List[str] = Field(default_factory=list)
     keyword_groups: List[List[str]] = Field(default_factory=list)
     groundtruth_assets: List[str] = Field(default_factory=list)
     timeout_seconds: Optional[int] = Field(default=None, ge=1)
+    poll_interval_seconds: float = Field(default=1.0, ge=0.1, le=30)
+    target_input_kind: Optional[str] = Field(default=None, min_length=1)
+    max_card_advances: int = Field(default=8, ge=1, le=30)
     method: Optional[Literal["GET", "POST", "PUT", "PATCH", "DELETE"]] = None
     path: Optional[str] = None
     json_body: Optional[Dict[str, Any]] = None
@@ -186,6 +241,7 @@ class StepSpec(StrictModel):
     multipart_file: Optional[MultipartFileSpec] = None
     headers: Dict[str, str] = Field(default_factory=dict)
     request_steps: List[Dict[str, Any]] = Field(default_factory=list)
+    request_cleanup_steps: List[Dict[str, Any]] = Field(default_factory=list)
     request_variants: List[Dict[str, Any]] = Field(default_factory=list)
     expected_status: Optional[int] = Field(default=None, ge=100, le=599)
     expected_statuses: List[int] = Field(default_factory=list)
@@ -201,6 +257,8 @@ class StepSpec(StrictModel):
     def validate_action_fields(self) -> "StepSpec":
         if self.action == "send_message" and not (self.text or self.images):
             raise ValueError("send_message 步骤至少需要 text 或 images")
+        if self.allow_visible_error and self.action != "send_message":
+            raise ValueError("allow_visible_error 只能用于 send_message 步骤")
         if self.action == "answer_card" and not self.text:
             raise ValueError("answer_card 步骤需要 text")
         if self.action in {"choose_option", "click_button"} and not (
@@ -209,8 +267,19 @@ class StepSpec(StrictModel):
             raise ValueError(f"{self.action} 步骤需要 text 或 texts")
         if self.action == "open_url" and not self.text:
             raise ValueError("open_url 步骤需要 text")
-        if self.action == "api_request" and not self.path:
+        if self.action in {"api_request", "api_poll", "api_clinic_advance"} and not self.path:
             raise ValueError(f"{self.action} 步骤需要 path")
+        if self.action == "api_poll":
+            if self.method not in {None, "GET"}:
+                raise ValueError("api_poll 步骤只支持 GET 请求")
+            if self.json_body is not None:
+                raise ValueError("api_poll 步骤不支持 json_body")
+        elif self.terminal_keywords:
+            raise ValueError("terminal_keywords 只能用于 api_poll 步骤")
+        if self.action == "api_clinic_advance" and not self.target_input_kind:
+            raise ValueError("api_clinic_advance 步骤需要 target_input_kind")
+        if self.target_input_kind and self.action != "api_clinic_advance":
+            raise ValueError("target_input_kind 只能用于 api_clinic_advance 步骤")
         if self.action != "api_request" and (self.form_fields or self.multipart_file):
             raise ValueError("multipart 请求字段只能用于 api_request 步骤")
         if self.json_body is not None and (self.form_fields or self.multipart_file):
@@ -220,6 +289,12 @@ class StepSpec(StrictModel):
         if self.action == "api_load_test":
             if not (self.path or self.request_steps or self.request_variants):
                 raise ValueError("api_load_test 步骤需要 path、request_steps 或 request_variants")
+            if self.request_cleanup_steps and (
+                not self.request_steps or self.request_variants
+            ):
+                raise ValueError(
+                    "api_load_test request_cleanup_steps 只能用于顶层 request_steps 序列"
+                )
             if (self.total_requests is None) != (self.concurrency is None):
                 raise ValueError(
                     "api_load_test 的 total_requests 和 concurrency 必须同时填写"
@@ -233,14 +308,66 @@ class StepSpec(StrictModel):
             for index, request_step in enumerate(self.request_steps, start=1):
                 if not request_step.get("path"):
                     raise ValueError(f"api_load_test request_steps[{index}] 需要 path")
+                request_action = request_step.get("action")
+                if request_action not in {None, "api_clinic_advance"}:
+                    raise ValueError(
+                        f"api_load_test request_steps[{index}] action 不受支持："
+                        f"{request_action}"
+                    )
+                if (
+                    request_action == "api_clinic_advance"
+                    and not request_step.get("target_input_kind")
+                ):
+                    raise ValueError(
+                        f"api_load_test request_steps[{index}] 的 "
+                        "api_clinic_advance 需要 target_input_kind"
+                    )
+            self._validate_request_cleanup_steps(
+                self.request_cleanup_steps,
+                "api_load_test request_cleanup_steps",
+            )
             for index, variant in enumerate(self.request_variants, start=1):
                 if not (variant.get("path") or variant.get("request_steps")):
-                    raise ValueError(f"api_load_test request_variants[{index}] 需要 path 或 request_steps")
-                for step_index, request_step in enumerate(variant.get("request_steps", []), start=1):
+                    raise ValueError(
+                        f"api_load_test request_variants[{index}] "
+                        "需要 path 或 request_steps"
+                    )
+                variant_cleanup_steps = variant.get("request_cleanup_steps", [])
+                if variant_cleanup_steps and not variant.get("request_steps"):
+                    raise ValueError(
+                        "api_load_test request_variants"
+                        f"[{index}].request_cleanup_steps 只能用于 request_steps 序列"
+                    )
+                for step_index, request_step in enumerate(
+                    variant.get("request_steps", []), start=1
+                ):
                     if not request_step.get("path"):
                         raise ValueError(
-                            f"api_load_test request_variants[{index}].request_steps[{step_index}] 需要 path"
+                            "api_load_test request_variants"
+                            f"[{index}].request_steps[{step_index}] 需要 path"
                         )
+                    request_action = request_step.get("action")
+                    if request_action not in {None, "api_clinic_advance"}:
+                        raise ValueError(
+                            "api_load_test request_variants"
+                            f"[{index}].request_steps[{step_index}] action 不受支持："
+                            f"{request_action}"
+                        )
+                    if (
+                        request_action == "api_clinic_advance"
+                        and not request_step.get("target_input_kind")
+                    ):
+                        raise ValueError(
+                            "api_load_test request_variants"
+                            f"[{index}].request_steps[{step_index}] 的 "
+                            "api_clinic_advance 需要 target_input_kind"
+                        )
+                self._validate_request_cleanup_steps(
+                    variant_cleanup_steps,
+                    f"api_load_test request_variants[{index}].request_cleanup_steps",
+                )
+        elif self.request_cleanup_steps:
+            raise ValueError("request_cleanup_steps 只能用于 api_load_test 步骤")
         if self.expected_status is not None and self.expected_statuses:
             raise ValueError("expected_status 和 expected_statuses 只能填写一个")
         invalid_statuses = [
@@ -260,6 +387,31 @@ class StepSpec(StrictModel):
         ):
             raise ValueError(f"{self.action} 步骤至少需要一种关键字断言")
         return self
+
+    @staticmethod
+    def _validate_request_cleanup_steps(
+        cleanup_steps: List[Dict[str, Any]], label: str
+    ) -> None:
+        for index, cleanup_step in enumerate(cleanup_steps, start=1):
+            if not isinstance(cleanup_step, dict):
+                raise ValueError(f"{label}[{index}] 必须是对象")
+            if not cleanup_step.get("path"):
+                raise ValueError(f"{label}[{index}] 需要 path")
+            cleanup_action = cleanup_step.get("action")
+            if cleanup_action not in {None, "api_request"}:
+                raise ValueError(
+                    f"{label}[{index}] 仅支持 api_request：{cleanup_action}"
+                )
+            try:
+                StepSpec.model_validate(
+                    {
+                        **cleanup_step,
+                        "name": cleanup_step.get("name") or f"清理请求资源 {index}",
+                        "action": "api_request",
+                    }
+                )
+            except ValueError as exc:
+                raise ValueError(f"{label}[{index}] 配置无效：{exc}") from exc
 
 
 class CaseSpec(StrictModel):
@@ -282,12 +434,23 @@ class CaseSpec(StrictModel):
     required_assets: List[str] = Field(default_factory=list)
     concurrency_levels: List[int] = Field(default_factory=list)
     steps: List[StepSpec] = Field(default_factory=list)
+    cleanup_steps: List[StepSpec] = Field(default_factory=list)
     metadata: Dict[str, Any] = Field(default_factory=dict)
 
     @model_validator(mode="after")
     def validate_steps(self) -> "CaseSpec":
         if not self.steps:
             raise ValueError("普通用例至少需要一个步骤")
+        invalid_cleanup_actions = [
+            step.action for step in self.cleanup_steps if step.action != "api_request"
+        ]
+        if invalid_cleanup_actions:
+            raise ValueError(
+                "cleanup_steps 目前只支持 api_request："
+                + "、".join(invalid_cleanup_actions)
+            )
+        if self.cleanup_steps and self.module not in {"api_contract", "performance"}:
+            raise ValueError("cleanup_steps 只能用于 API 或性能用例")
         load_steps = [step for step in self.steps if step.action == "api_load_test"]
         if self.concurrency_levels:
             if self.module != "performance":
@@ -360,6 +523,7 @@ class StepRecord(StrictModel):
 class CaseResult(StrictModel):
     case_id: str
     title: str
+    case_directory: str = ""
     module: str
     description: str = ""
     status: Literal["passed", "failed", "skipped"]

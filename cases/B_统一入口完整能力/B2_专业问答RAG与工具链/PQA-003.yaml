@@ -12,7 +12,7 @@ steps:
     text: "男孩8岁，眼轴右眼24.8mm、左眼24.6mm，半年增长0.35mm，请结合年龄性别判断风险。"
   -
     name: "检查眼轴结论"
-    action: "expect_visible"  # 断言方式：检查回复至少包含眼轴/百分位/增长/风险任一关键词。
+    action: "expect_report_matches"  # 断言方式：检查最近助手回复至少包含眼轴/百分位/增长/风险任一关键词。
     any_keywords:
       - "眼轴"
       - "百分位"
@@ -25,7 +25,7 @@ steps:
     text: "女孩7岁，等效球镜+0.25D，父母近视，户外每天不足1小时，是否近视前期高风险？"
   -
     name: "检查近视前期"
-    action: "expect_visible"  # 断言方式：检查回复至少包含近视前期/风险/户外/随访任一关键词。
+    action: "expect_report_matches"  # 断言方式：检查最近助手回复至少包含近视前期/风险/户外/随访任一关键词。
     any_keywords:
       - "近视前期"
       - "风险"

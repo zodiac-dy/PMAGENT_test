@@ -18,7 +18,7 @@ steps:
     timeout_seconds: 120
   -
     name: "检查散瞳追问"
-    action: "expect_visible"  # 断言方式：检查回复至少包含散瞳/非散瞳/不确定/补充/局限任一关键词。
+    action: "expect_report_matches"  # 断言方式：检查最近助手回复至少包含散瞳/非散瞳/不确定/补充/局限任一关键词。
     any_keywords:
       - "散瞳"
       - "非散瞳"
@@ -33,7 +33,7 @@ steps:
     timeout_seconds: 120
   -
     name: "检查补充后输出"
-    action: "expect_visible"  # 断言方式：检查补充后的回复至少包含非散瞳/验光/等效球镜/复查任一关键词。
+    action: "expect_report_matches"  # 断言方式：检查补充后的最近助手回复至少包含非散瞳/验光/等效球镜/复查任一关键词。
     any_keywords:
       - "非散瞳"
       - "验光"
